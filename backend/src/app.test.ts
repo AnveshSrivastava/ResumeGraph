@@ -1,9 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
+import express from 'express';
 import request from 'supertest';
 import { createApp } from './app';
+import { parseEnv } from './config/env';
 import * as dbModule from './config/db';
 
-describe('Application Foundation Tests', () => {
+describe('Application Foundation & Security Safeguard Tests', () => {
   const app = createApp();
 
   it('GET /health should return 200 OK with system status', async () => {
@@ -49,5 +51,71 @@ describe('Application Foundation Tests', () => {
         message: 'Route not found: GET /unknown-route',
       },
     });
+  });
+
+  it('disables X-Powered-By and sets baseline security headers', async () => {
+    vi.spyOn(dbModule, 'checkDatabaseConnection').mockResolvedValueOnce({ connected: true });
+
+    const response = await request(app).get('/health');
+
+    expect(response.headers['x-powered-by']).toBeUndefined();
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+    expect(response.headers['x-frame-options']).toBe('DENY');
+    expect(response.headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
+  });
+
+  it('allows configured CORS origins with credentials and does not reject or emit wildcard for unlisted origins', async () => {
+    vi.spyOn(dbModule, 'checkDatabaseConnection').mockResolvedValue({ connected: true });
+
+    const allowedRes = await request(app)
+      .get('/health')
+      .set('Origin', 'http://localhost:5173');
+
+    expect(allowedRes.status).toBe(200);
+    expect(allowedRes.headers['access-control-allow-origin']).toBe('http://localhost:5173');
+    expect(allowedRes.headers['access-control-allow-credentials']).toBe('true');
+
+    // Unlisted origin is not granted CORS headers, yet request itself is NOT blocked/errored by CORS
+    const unlistedRes = await request(app)
+      .get('/health')
+      .set('Origin', 'https://untrusted.example.com');
+
+    expect(unlistedRes.status).toBe(200);
+    expect(unlistedRes.headers['access-control-allow-origin']).toBeUndefined();
+    expect(unlistedRes.headers['access-control-allow-origin']).not.toBe('*');
+  });
+
+  it('defaults trust proxy to false so untrusted X-Forwarded-* headers cannot spoof req.ip or req.secure', async () => {
+    expect(app.get('trust proxy')).toBe(false);
+
+    const trustProxyFn = app.get('trust proxy fn') as (addr: string, idx: number) => boolean;
+    expect(trustProxyFn('127.0.0.1', 0)).toBe(false);
+    expect(trustProxyFn('10.0.0.1', 0)).toBe(false);
+
+    // Probe Express IP resolution using the same TRUST_PROXY_VALUE as createApp()
+    const probeApp = express();
+    probeApp.set('trust proxy', app.get('trust proxy'));
+    probeApp.get('/ip-probe', (req, res) => {
+      res.json({ ip: req.ip, secure: req.secure, protocol: req.protocol });
+    });
+
+    const spoofedRes = await request(probeApp)
+      .get('/ip-probe')
+      .set('X-Forwarded-For', '203.0.113.50')
+      .set('X-Forwarded-Proto', 'https');
+
+    expect(spoofedRes.status).toBe(200);
+    expect(spoofedRes.body.ip).not.toBe('203.0.113.50');
+    expect(spoofedRes.body.secure).toBe(false);
+    expect(spoofedRes.body.protocol).toBe('http');
+
+    // When explicitly configured with a trusted hop, createApp applies that exact setting
+    const proxiedEnv = parseEnv({
+      NODE_ENV: 'production',
+      CORS_ORIGIN: 'https://app.resumeflow.io',
+      TRUST_PROXY: '1',
+    });
+    const proxiedApp = createApp(proxiedEnv);
+    expect(proxiedApp.get('trust proxy')).toBe(1);
   });
 });

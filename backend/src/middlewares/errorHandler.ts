@@ -4,12 +4,14 @@ import { ZodError } from 'zod';
 export class AppError extends Error {
   public readonly statusCode: number;
   public readonly details?: unknown;
+  public readonly code: string;
 
-  constructor(message: string, statusCode = 500, details?: unknown) {
+  constructor(message: string, statusCode = 500, details?: unknown, code = 'APP_ERROR') {
     super(message);
     this.name = 'AppError';
     this.statusCode = statusCode;
     this.details = details;
+    this.code = code;
     Object.setPrototypeOf(this, new.target.prototype);
   }
 }
@@ -36,7 +38,7 @@ export function errorHandler(
     res.status(err.statusCode).json({
       success: false,
       error: {
-        code: 'APP_ERROR',
+        code: err.code,
         message: err.message,
         details: err.details,
       },

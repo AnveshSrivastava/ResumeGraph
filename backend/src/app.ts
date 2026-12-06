@@ -1,23 +1,43 @@
 import express, { Express } from 'express';
 import cors from 'cors';
-import { env } from './config/env';
+import cookieParser from 'cookie-parser';
+import { env, Env } from './config/env';
 import { apiRouter } from './routes/index';
 import { healthRouter } from './routes/health.router';
 import { notFoundHandler } from './middlewares/notFoundHandler';
 import { errorHandler } from './middlewares/errorHandler';
 
-export function createApp(): Express {
+export function createApp(envConfig: Env = env): Express {
   const app = express();
 
-  // Configure CORS
+  // Disable framework fingerprint and configure explicit trusted proxies (defaults to false)
+  app.disable('x-powered-by');
+  app.set('trust proxy', envConfig.TRUST_PROXY_VALUE);
+
+  // Basic security headers
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  // CORS allowlisting with credentials (never wildcard '*'; unlisted origins simply receive no CORS headers)
   app.use(
     cors({
-      origin: env.CORS_ORIGIN === '*' ? '*' : env.CORS_ORIGIN.split(','),
+      origin: (requestOrigin, callback) => {
+        if (!requestOrigin) {
+          callback(null, false);
+          return;
+        }
+        callback(null, envConfig.CORS_ORIGINS.includes(requestOrigin));
+      },
       credentials: true,
     })
   );
 
-  // Body parsers
+  // Cookie and body parsers
+  app.use(cookieParser());
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
