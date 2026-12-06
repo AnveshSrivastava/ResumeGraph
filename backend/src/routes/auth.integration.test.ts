@@ -288,6 +288,58 @@ describe('Phase 2 Auth HTTP, CSRF, Rate-Limit & User Isolation Integration Tests
     expect(okPost.status).toBe(201);
   });
 
+  it('delivers session-bound CSRF token via GET /api/auth/me without exposing session identifiers and enforces it on unsafe requests', async () => {
+    const app = buildTestApp();
+
+    // Register, then log in so a fresh session cookie is issued
+    await request(app).post('/api/auth/register').send({
+      email: 'me-csrf@example.com',
+      fullName: 'Me CSRF',
+      password: 'Valid-Password-1234',
+    });
+
+    const loginRes = await request(app).post('/api/auth/login').send({
+      email: 'me-csrf@example.com',
+      password: 'Valid-Password-1234',
+    });
+    expect(loginRes.status).toBe(200);
+    const cookiePair = extractCookieValue(loginRes.headers['set-cookie'], testEnv.COOKIE_NAME);
+    const rawSessionToken = cookiePair.slice(`${testEnv.COOKIE_NAME}=`.length);
+
+    // Browser reload simulation: fetch CSRF token from GET /api/auth/me using only HttpOnly session cookie
+    const meRes = await request(app).get('/api/auth/me').set('Cookie', cookiePair);
+    expect(meRes.status).toBe(200);
+    const returnedCsrfToken = meRes.body.data.csrfToken;
+    expect(returnedCsrfToken).toBe(loginRes.body.data.csrfToken);
+    expect(typeof returnedCsrfToken).toBe('string');
+
+    // Never expose raw session token, idHash, or passwordHash in JSON response, and do not wrap CSRF in an HttpOnly cookie
+    const meBodySerialized = JSON.stringify(meRes.body);
+    expect(meRes.body.data.sessionToken).toBeUndefined();
+    expect(meRes.body.data.idHash).toBeUndefined();
+    expect(meRes.body.data.session).toBeUndefined();
+    expect(meRes.body.data.user.passwordHash).toBeUndefined();
+    expect(meBodySerialized).not.toContain(rawSessionToken);
+    expect(meRes.headers['set-cookie']).toBeUndefined();
+
+    // Incorrect token rejected on unsafe request
+    const badUnsafeRes = await request(app)
+      .post('/api/resumes')
+      .set('Cookie', cookiePair)
+      .set(testEnv.CSRF_HEADER_NAME, `${returnedCsrfToken}-wrong`)
+      .send({ title: 'Bad CSRF', data: { personalInfo: { fullName: 'Me CSRF' } } });
+    expect(badUnsafeRes.status).toBe(403);
+    expect(badUnsafeRes.body.error.code).toBe('CSRF_INVALID');
+
+    // Token obtained from GET /api/auth/me is accepted on authenticated unsafe request
+    const okUnsafeRes = await request(app)
+      .post('/api/resumes')
+      .set('Cookie', cookiePair)
+      .set(testEnv.CSRF_HEADER_NAME, returnedCsrfToken)
+      .send({ title: 'Resume via /auth/me CSRF', data: { personalInfo: { fullName: 'Me CSRF' } } });
+    expect(okUnsafeRes.status).toBe(201);
+  });
+
   it('rate limits login and register without allowing spoofed X-Forwarded-For headers to bypass IP buckets', async () => {
     const app = buildTestApp(testEnv, { loginMax: 3, registerMax: 2, windowMs: 60_000 });
 
