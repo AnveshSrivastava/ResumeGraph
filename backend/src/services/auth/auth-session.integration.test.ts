@@ -101,14 +101,17 @@ describe('Phase 2 Authentication Core & Session PostgreSQL Integration Tests', (
     expect(bobRows).toHaveLength(0);
   });
 
-  it('rejects duplicate normalized emails with 409 EMAIL_ALREADY_EXISTS', async () => {
-    const authSvc = new AuthService(db, passwords, new SessionService(db));
-    await authSvc.register({
+  it('maps email unique constraints (users_email_lower_uidx and users_email_unique) to 409 EMAIL_ALREADY_EXISTS and propagates unrelated 23505 violations', async () => {
+    const sessionSvc = new SessionService(db);
+    const authSvc = new AuthService(db, passwords, sessionSvc);
+
+    const first = await authSvc.register({
       email: 'alice@example.com',
       fullName: 'Alice One',
       password: 'Valid-Password-1234',
     });
 
+    // 1. Real PostgreSQL duplicate normalized email (users_email_lower_uidx) -> 409 EMAIL_ALREADY_EXISTS
     await expect(
       authSvc.register({
         email: 'ALICE@example.com',
@@ -119,6 +122,80 @@ describe('Phase 2 Authentication Core & Session PostgreSQL Integration Tests', (
       statusCode: 409,
       code: 'EMAIL_ALREADY_EXISTS',
     });
+
+    // 2. users_email_unique violation (both direct PG shape and Drizzle-wrapped shape) -> 409 EMAIL_ALREADY_EXISTS
+    const wrappedSessionSvc = new SessionService(db);
+    vi.spyOn(wrappedSessionSvc, 'createSession')
+      .mockRejectedValueOnce(
+        Object.assign(new Error('duplicate key value'), {
+          code: '23505',
+          constraint: 'users_email_unique',
+        })
+      )
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Drizzle query failed'), {
+          cause: Object.assign(new Error('duplicate key value'), {
+            code: '23505',
+            constraint: 'users_email_unique',
+          }),
+        })
+      );
+    const emailUniqueAuthSvc = new AuthService(db, passwords, wrappedSessionSvc);
+
+    await expect(
+      emailUniqueAuthSvc.register({
+        email: 'alice-unique-direct@example.com',
+        fullName: 'Alice Direct',
+        password: 'Valid-Password-1234',
+      })
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'EMAIL_ALREADY_EXISTS',
+    });
+
+    await expect(
+      emailUniqueAuthSvc.register({
+        email: 'alice-unique@example.com',
+        fullName: 'Alice Unique',
+        password: 'Valid-Password-1234',
+      })
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'EMAIL_ALREADY_EXISTS',
+    });
+
+    // 3. Unrelated real PostgreSQL 23505 violation (sessions_pkey) MUST propagate without 409 EMAIL_ALREADY_EXISTS
+    const collidingSessionSvc = new SessionService(db);
+    vi.spyOn(collidingSessionSvc, 'generateOpaqueToken').mockReturnValueOnce(first.sessionToken);
+    const collidingAuthSvc = new AuthService(db, passwords, collidingSessionSvc);
+
+    let propagatedError: unknown;
+    try {
+      await collidingAuthSvc.register({
+        email: 'dave@example.com',
+        fullName: 'Dave Collision',
+        password: 'Valid-Password-1234',
+      });
+    } catch (err) {
+      propagatedError = err;
+    }
+
+    expect(propagatedError).toBeDefined();
+    expect((propagatedError as { code?: string }).code).not.toBe('EMAIL_ALREADY_EXISTS');
+    expect((propagatedError as { statusCode?: number }).statusCode).not.toBe(409);
+    const errRec = propagatedError as {
+      code?: string;
+      constraint?: string;
+      cause?: { code?: string; constraint?: string };
+    };
+    const pgCode = errRec.code ?? errRec.cause?.code;
+    const pgConstraint = errRec.constraint ?? errRec.cause?.constraint;
+    expect(pgCode).toBe('23505');
+    expect(pgConstraint).toBe('sessions_pkey');
+
+    // Confirm user insert rolled back completely on unrelated 23505 failure
+    const daveRows = await db.select().from(users).where(eq(users.email, 'dave@example.com'));
+    expect(daveRows).toHaveLength(0);
   });
 
   it('authenticates normalized emails without trimming passwords, equalizes misses with dummy verify, and rotates sessions on login', async () => {

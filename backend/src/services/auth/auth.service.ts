@@ -21,10 +21,29 @@ export interface AuthResult {
   expiresAt: Date;
 }
 
-function isUniqueViolationError(error: unknown): boolean {
+const EMAIL_UNIQUE_CONSTRAINTS = new Set(['users_email_lower_uidx', 'users_email_unique']);
+
+function isEmailUniqueViolationError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
-  const errObj = error as { code?: unknown; cause?: { code?: unknown } };
-  return errObj.code === '23505' || errObj.cause?.code === '23505';
+  const errObj = error as {
+    code?: unknown;
+    constraint?: unknown;
+    cause?: { code?: unknown; constraint?: unknown };
+  };
+
+  if (
+    errObj.code === '23505' &&
+    typeof errObj.constraint === 'string' &&
+    EMAIL_UNIQUE_CONSTRAINTS.has(errObj.constraint)
+  ) {
+    return true;
+  }
+
+  return (
+    errObj.cause?.code === '23505' &&
+    typeof errObj.cause?.constraint === 'string' &&
+    EMAIL_UNIQUE_CONSTRAINTS.has(errObj.cause.constraint)
+  );
 }
 
 export class AuthService {
@@ -69,7 +88,7 @@ export class AuthService {
           expiresAt: issuedSession.expiresAt,
         };
       } catch (error) {
-        if (isUniqueViolationError(error)) {
+        if (isEmailUniqueViolationError(error)) {
           throw new AppError(
             'An account with this email already exists',
             409,
