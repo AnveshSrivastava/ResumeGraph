@@ -47,7 +47,7 @@ describe('ResumeStructurer Unit Tests', () => {
         technologies: ['TypeScript', 'Express'],
       },
     ],
-    skills: [{ category: 'Languages', skills: [{ name: 'TypeScript', level: 'Expert' }] }],
+    skillCategories: [{ category: 'Languages', skills: [{ name: 'TypeScript', level: 'Expert' }] }],
     certifications: [{ name: 'AWS Certified' }],
     achievements: [{ title: 'Hackathon Winner' }],
     publications: [{ title: 'Paper on Document Structuring', authors: ['Alex Rivera'] }],
@@ -81,7 +81,7 @@ describe('ResumeStructurer Unit Tests', () => {
     expect(result.customSections[0].title).toBe('Open Source Contributions');
     expect(result.customSections[0].id).toMatch(/^[0-9a-f-]{36}$/i);
     expect(result.customSections[0].entries[0].id).toMatch(/^[0-9a-f-]{36}$/i);
-    expect(result.skills[0].skills[0].id).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(result.skillCategories[0].skills[0].id).toMatch(/^[0-9a-f-]{36}$/i);
   });
 
   it('2. normalizes Claude Markdown-wrapped JSON (```json ... ```)', async () => {
@@ -133,6 +133,7 @@ describe('ResumeStructurer Unit Tests', () => {
     expect(result.schemaVersion).toBe(2);
     expect(result.summary).toBe('');
     expect(result.links).toEqual([]);
+    expect(result.skillCategories).toEqual([]);
     expect(result.customSections).toEqual([]);
   });
 
@@ -171,7 +172,7 @@ describe('ResumeStructurer Unit Tests', () => {
     await expect(structurer.structureResumeText('Text')).rejects.toThrowError(/Anthropic rate limit exceeded/);
   });
 
-  it('8. prompt construction contains anti-hallucination and customSections instructions', async () => {
+  it('8. prompt construction contains anti-hallucination, skillCategories, and customSections instructions', async () => {
     const mockProvider = new MockAIProvider();
     mockProvider.response = { rawContent: sampleValidAiJson };
 
@@ -179,6 +180,7 @@ describe('ResumeStructurer Unit Tests', () => {
     await structurer.structureResumeText('Jane Doe\nStaff Engineer');
 
     expect(mockProvider.capturedSystemPrompt).toContain('NEVER hallucinate, invent, extrapolate');
+    expect(mockProvider.capturedSystemPrompt).toContain('skillCategories');
     expect(mockProvider.capturedSystemPrompt).toContain('customSections');
     expect(mockProvider.capturedSystemPrompt).toContain('DO NOT include any "id" fields');
     expect(mockProvider.capturedUserPrompt).toContain('Jane Doe\nStaff Engineer');

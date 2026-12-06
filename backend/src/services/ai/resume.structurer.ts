@@ -107,7 +107,7 @@ export class ResumeStructurer {
       education: sanitizeArray(rest.education),
       experience: sanitizeArray(rest.experience),
       projects: sanitizeArray(rest.projects),
-      skills: sanitizeSkills(rest.skills),
+      skillCategories: sanitizeSkills(rest.skillCategories),
       certifications: sanitizeArray(rest.certifications),
       achievements: sanitizeArray(rest.achievements),
       publications: sanitizeArray(rest.publications),

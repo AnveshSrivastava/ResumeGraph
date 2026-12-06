@@ -6,16 +6,19 @@ import { resumeIngestionService } from '../services/resume-ingestion.service';
 import {
   createResumeRequestSchema,
   structureResumeRequestSchema,
+  uuidParamSchema,
 } from '../schemas/resume.schema';
 import { AppError } from '../middlewares/errorHandler';
 
-// Temporary placeholder until Phase 2 authentication middleware attaches req.user.id
-function getRequestUserId(req: Request): string {
-  const headerUserId = req.header('x-user-id');
-  if (!headerUserId) {
-    throw new AppError('Authentication required (Phase 2 pending)', 401);
+/**
+ * Retrieves the authenticated user ID attached by server-side authentication middleware.
+ * Never trusts client-supplied headers such as `x-user-id`.
+ */
+function requireAuthenticatedUserId(req: Request): string {
+  if (!req.user?.id) {
+    throw new AppError('Authentication required', 401);
   }
-  return headerUserId;
+  return uuidParamSchema.parse(req.user.id);
 }
 
 export async function ingestResumeHandler(
@@ -24,11 +27,12 @@ export async function ingestResumeHandler(
   next: NextFunction
 ): Promise<void> {
   try {
+    const userId = requireAuthenticatedUserId(req);
+
     if (!req.file) {
       throw new AppError('No resume file provided. Please attach a file under field name "resume"', 400);
     }
 
-    const userId = getRequestUserId(req);
     const ingested = await resumeIngestionService.ingestResume(
       userId,
       req.file.buffer,
@@ -94,7 +98,7 @@ export async function createResumeHandler(
   next: NextFunction
 ): Promise<void> {
   try {
-    const userId = getRequestUserId(req);
+    const userId = requireAuthenticatedUserId(req);
     const validated = createResumeRequestSchema.parse(req.body);
     const result = await resumeService.createResume(
       userId,
@@ -118,12 +122,12 @@ export async function getResumeByIdHandler(
   next: NextFunction
 ): Promise<void> {
   try {
-    const userId = getRequestUserId(req);
-    const { id } = req.params;
-    const result = await resumeService.getResumeById(id, userId);
+    const userId = requireAuthenticatedUserId(req);
+    const resumeId = uuidParamSchema.parse(req.params.id);
+    const result = await resumeService.getResumeById(resumeId, userId);
 
     if (!result) {
-      throw new AppError(`Resume not found with id: ${id}`, 404);
+      throw new AppError(`Resume not found with id: ${resumeId}`, 404);
     }
 
     res.status(200).json({
@@ -141,7 +145,7 @@ export async function listResumesHandler(
   next: NextFunction
 ): Promise<void> {
   try {
-    const userId = getRequestUserId(req);
+    const userId = requireAuthenticatedUserId(req);
     const results = await resumeService.listResumes(userId);
 
     res.status(200).json({
@@ -159,12 +163,12 @@ export async function deleteResumeHandler(
   next: NextFunction
 ): Promise<void> {
   try {
-    const userId = getRequestUserId(req);
-    const { id } = req.params;
-    const deleted = await resumeService.softDeleteResume(id, userId);
+    const userId = requireAuthenticatedUserId(req);
+    const resumeId = uuidParamSchema.parse(req.params.id);
+    const deleted = await resumeService.softDeleteResume(resumeId, userId);
 
     if (!deleted) {
-      throw new AppError(`Resume not found with id: ${id}`, 404);
+      throw new AppError(`Resume not found with id: ${resumeId}`, 404);
     }
 
     res.status(200).json({

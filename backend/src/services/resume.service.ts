@@ -1,6 +1,6 @@
-import { eq, and, isNull, desc } from 'drizzle-orm';
+import { eq, and, isNull, desc, asc } from 'drizzle-orm';
 import { db } from '../config/db';
-import { resumes, branches, commits } from '../db/schema';
+import { resumes, branches, commits, commitParents } from '../db/schema';
 import {
   BranchEntity,
   CommitEntity,
@@ -14,8 +14,16 @@ import {
   assignResumeDataIds,
   normalizeResumeDataForUpdate,
   resumeDataSchema,
+  uuidParamSchema,
 } from '../schemas/resume.schema';
 import { AppError } from '../middlewares/errorHandler';
+
+function assertValidUuid(value: string, label: string): void {
+  const parsed = uuidParamSchema.safeParse(value);
+  if (!parsed.success) {
+    throw new AppError(`Invalid ${label} UUID format`, 400);
+  }
+}
 
 export class ResumeService {
   constructor(private readonly database = db) {}
@@ -29,6 +37,7 @@ export class ResumeService {
     dataInput: CreateResumeDataInput,
     initialCommitMessage = 'Initial commit'
   ): Promise<ResumeWithGraph> {
+    assertValidUuid(userId, 'userId');
     const fullResumeData = assignResumeDataIds(dataInput);
     return this.persistNewResumeGraph(userId, title, fullResumeData, initialCommitMessage);
   }
@@ -43,6 +52,7 @@ export class ResumeService {
     data: ResumeData,
     initialCommitMessage = 'Initial commit'
   ): Promise<ResumeWithGraph> {
+    assertValidUuid(userId, 'userId');
     const validatedData = resumeDataSchema.parse(data);
 
     return this.database.transaction(async (tx) => {
@@ -135,9 +145,13 @@ export class ResumeService {
   }
 
   /**
-   * Retrieves a user-owned resume along with its branches and default branch head commit.
+   * Retrieves a user-owned resume along with its branches and default branch head commit
+   * (including parentCommitIds queried from commit_parents).
    */
   async getResumeById(resumeId: string, userId: string): Promise<ResumeWithGraph | null> {
+    assertValidUuid(resumeId, 'resumeId');
+    assertValidUuid(userId, 'userId');
+
     const [record] = await this.database
       .select()
       .from(resumes)
@@ -169,6 +183,12 @@ export class ResumeService {
     if (!headRow) {
       throw new AppError('Head commit not found', 500);
     }
+
+    const parentRows = await this.database
+      .select({ parentCommitId: commitParents.parentCommitId })
+      .from(commitParents)
+      .where(eq(commitParents.commitId, headRow.id))
+      .orderBy(asc(commitParents.position));
 
     return {
       resume: {
@@ -208,7 +228,7 @@ export class ResumeService {
         id: headRow.id,
         resumeId: headRow.resumeId,
         branchId: headRow.branchId,
-        parentCommitIds: [],
+        parentCommitIds: parentRows.map((p) => p.parentCommitId),
         message: headRow.message,
         category: headRow.category as CommitEntity['category'],
         schemaVersion: headRow.schemaVersion,
@@ -222,6 +242,8 @@ export class ResumeService {
    * Lists user-owned non-deleted resumes ordered by most recently updated.
    */
   async listResumes(userId: string): Promise<ResumeSummary[]> {
+    assertValidUuid(userId, 'userId');
+
     const records = await this.database
       .select()
       .from(resumes)
@@ -247,6 +269,9 @@ export class ResumeService {
     userId: string,
     update: UpdateResumeDataInput
   ): Promise<ResumeData> {
+    assertValidUuid(resumeId, 'resumeId');
+    assertValidUuid(userId, 'userId');
+
     const current = await this.getResumeById(resumeId, userId);
     if (!current) {
       throw new AppError(`Resume not found with id: ${resumeId}`, 404);
@@ -259,6 +284,9 @@ export class ResumeService {
    * Soft-deletes a user-owned resume.
    */
   async softDeleteResume(resumeId: string, userId: string): Promise<boolean> {
+    assertValidUuid(resumeId, 'resumeId');
+    assertValidUuid(userId, 'userId');
+
     const result = await this.database
       .update(resumes)
       .set({ deletedAt: new Date(), updatedAt: new Date() })

@@ -19,7 +19,7 @@ describe('POST /api/resumes/structure API Endpoint', () => {
     education: [{ id: '11111111-1111-1111-1111-111111111111', institution: 'UC Berkeley', isCurrent: false, honors: [], coursework: [] }],
     experience: [{ id: '22222222-2222-2222-2222-222222222222', company: 'TechCorp', position: 'Backend Developer', isCurrent: false, highlights: ['Built APIs'], technologies: [] }],
     projects: [{ id: '33333333-3333-3333-3333-333333333333', name: 'ResumeGraph', isCurrent: false, highlights: [], technologies: ['TypeScript'], metrics: [] }],
-    skills: [{ id: '44444444-4444-4444-4444-444444444444', category: 'Languages', skills: [{ id: '55555555-5555-5555-5555-555555555555', name: 'TypeScript' }] }],
+    skillCategories: [{ id: '44444444-4444-4444-4444-444444444444', category: 'Languages', skills: [{ id: '55555555-5555-5555-5555-555555555555', name: 'TypeScript' }] }],
     certifications: [],
     achievements: [],
     publications: [],
@@ -45,9 +45,16 @@ describe('POST /api/resumes/structure API Endpoint', () => {
     expect(res.body.data.personalInfo.fullName).toBe('Alex Rivera');
   });
 
-  it('returns 400 Bad Request when text field is missing or empty', async () => {
+  it('returns 400 Bad Request when text field is empty', async () => {
     const res = await request(app).post('/api/resumes/structure').send({ text: '' });
     expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('returns 400 Bad Request when request body is empty ({})', async () => {
+    const res = await request(app).post('/api/resumes/structure').send({});
+    expect(res.status).toBe(400);
+    expect(res.body.success).toBe(false);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
   });
 });

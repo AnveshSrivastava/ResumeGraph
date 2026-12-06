@@ -145,7 +145,7 @@ export interface ResumeData {
   experience: ExperienceItem[];
   education: EducationItem[];
   projects: ProjectItem[];
-  skills: SkillCategory[];
+  skillCategories: SkillCategory[];
   certifications: CertificationItem[];
   achievements: AchievementItem[];
   publications: PublicationItem[];
@@ -202,7 +202,7 @@ export interface CreateResumeDataInput {
   experience?: CreateExperienceInput[];
   education?: CreateEducationInput[];
   projects?: CreateProjectInput[];
-  skills?: CreateSkillCategoryInput[];
+  skillCategories?: CreateSkillCategoryInput[];
   certifications?: CreateCertificationInput[];
   achievements?: CreateAchievementInput[];
   publications?: CreatePublicationInput[];
@@ -241,7 +241,7 @@ export interface UpdateResumeDataInput {
   experience?: UpdateExperienceInput[];
   education?: UpdateEducationInput[];
   projects?: UpdateProjectInput[];
-  skills?: UpdateSkillCategoryInput[];
+  skillCategories?: UpdateSkillCategoryInput[];
   certifications?: UpdateCertificationInput[];
   achievements?: UpdateAchievementInput[];
   publications?: UpdatePublicationInput[];

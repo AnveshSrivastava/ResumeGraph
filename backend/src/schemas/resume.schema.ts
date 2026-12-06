@@ -11,6 +11,7 @@ import {
 import { AppError } from '../middlewares/errorHandler';
 
 const CUSTOM_SECTION_PREFIX = 'custom:';
+const CUSTOM_INDEX_PREFIX = 'custom-index:';
 
 export function customSectionRef(id: string): string {
   return `${CUSTOM_SECTION_PREFIX}${id}`;
@@ -20,6 +21,13 @@ export function isCoreSectionKey(key: string): boolean {
   return (CORE_SECTION_KEYS as readonly string[]).includes(key);
 }
 
+function parseCustomIndexPlaceholder(ref: string): number | null {
+  if (!ref.startsWith(CUSTOM_INDEX_PREFIX)) return null;
+  const rawIdx = ref.slice(CUSTOM_INDEX_PREFIX.length);
+  if (!/^\d+$/.test(rawIdx)) return Number.NaN;
+  return Number.parseInt(rawIdx, 10);
+}
+
 // ============================================================================
 // STORED CONTRACT SCHEMAS (Requires valid, non-empty entity IDs)
 // ============================================================================
@@ -27,6 +35,10 @@ export function isCoreSectionKey(key: string): boolean {
 export const storedIdSchema = z
   .string()
   .min(1, 'Entity ID must be a non-empty string');
+
+export const uuidParamSchema = z
+  .string()
+  .uuid('Invalid UUID parameter');
 
 export const skillLevelSchema = z.enum(['Expert', 'Proficient', 'Familiar']);
 
@@ -157,10 +169,10 @@ function validateSectionOrderingAndVisibility(
   },
   ctx: z.RefinementCtx
 ): void {
-  const customIds = new Set(data.customSections.map((s) => customSectionRef(s.id)));
+  const customRefs = data.customSections.map((s) => customSectionRef(s.id));
+  const customRefSet = new Set(customRefs);
 
-  // Reject duplicate custom section IDs
-  if (customIds.size !== data.customSections.length) {
+  if (customRefSet.size !== data.customSections.length) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['customSections'],
@@ -170,6 +182,15 @@ function validateSectionOrderingAndVisibility(
 
   const seenOrder = new Set<string>();
   data.sectionOrder.forEach((entry, idx) => {
+    if (entry.startsWith(CUSTOM_INDEX_PREFIX)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['sectionOrder', idx],
+        message: `Unresolved section placeholder "${entry}" is not allowed in stored ResumeData`,
+      });
+      return;
+    }
+
     if (seenOrder.has(entry)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -179,7 +200,7 @@ function validateSectionOrderingAndVisibility(
     }
     seenOrder.add(entry);
 
-    if (!isCoreSectionKey(entry) && !customIds.has(entry)) {
+    if (!isCoreSectionKey(entry) && !customRefSet.has(entry)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['sectionOrder', idx],
@@ -188,8 +209,36 @@ function validateSectionOrderingAndVisibility(
     }
   });
 
+  // Require sectionOrder to include every existing core and custom section exactly once
+  for (const coreKey of CORE_SECTION_KEYS) {
+    if (!seenOrder.has(coreKey)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['sectionOrder'],
+        message: `sectionOrder is missing required core section "${coreKey}"`,
+      });
+    }
+  }
+  for (const ref of customRefs) {
+    if (!seenOrder.has(ref)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['sectionOrder'],
+        message: `sectionOrder is missing custom section "${ref}"`,
+      });
+    }
+  }
+
   for (const key of Object.keys(data.visibleSections)) {
-    if (!isCoreSectionKey(key) && !customIds.has(key)) {
+    if (key.startsWith(CUSTOM_INDEX_PREFIX)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['visibleSections', key],
+        message: `Unresolved placeholder "${key}" is not allowed in stored visibleSections`,
+      });
+      continue;
+    }
+    if (!isCoreSectionKey(key) && !customRefSet.has(key)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['visibleSections', key],
@@ -208,7 +257,7 @@ export const resumeDataSchema = z
     experience: z.array(storedExperienceItemSchema).default([]),
     education: z.array(storedEducationItemSchema).default([]),
     projects: z.array(storedProjectItemSchema).default([]),
-    skills: z.array(storedSkillCategorySchema).default([]),
+    skillCategories: z.array(storedSkillCategorySchema).default([]),
     certifications: z.array(storedCertificationItemSchema).default([]),
     achievements: z.array(storedAchievementItemSchema).default([]),
     publications: z.array(storedPublicationItemSchema).default([]),
@@ -286,7 +335,7 @@ export const createResumeDataInputSchema = z
     experience: z.array(createExperienceInputSchema).optional(),
     education: z.array(createEducationInputSchema).optional(),
     projects: z.array(createProjectInputSchema).optional(),
-    skills: z.array(createSkillCategoryInputSchema).optional(),
+    skillCategories: z.array(createSkillCategoryInputSchema).optional(),
     certifications: z.array(createCertificationInputSchema).optional(),
     achievements: z.array(createAchievementInputSchema).optional(),
     publications: z.array(createPublicationInputSchema).optional(),
@@ -296,6 +345,14 @@ export const createResumeDataInputSchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
+    const customCount = data.customSections?.length ?? 0;
+
+    const isValidCreateRef = (key: string): boolean => {
+      if (isCoreSectionKey(key)) return true;
+      const idx = parseCustomIndexPlaceholder(key);
+      return idx !== null && !Number.isNaN(idx) && idx >= 0 && idx < customCount;
+    };
+
     if (data.sectionOrder) {
       const seen = new Set<string>();
       data.sectionOrder.forEach((entry, idx) => {
@@ -307,22 +364,43 @@ export const createResumeDataInputSchema = z
           });
         }
         seen.add(entry);
-        if (!isCoreSectionKey(entry)) {
+        if (!isValidCreateRef(entry)) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             path: ['sectionOrder', idx],
-            message: `Create input sectionOrder may only reference core section keys; invalid entry "${entry}"`,
+            message: `Invalid create sectionOrder reference "${entry}"`,
           });
         }
       });
+
+      for (const coreKey of CORE_SECTION_KEYS) {
+        if (!seen.has(coreKey)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['sectionOrder'],
+            message: `sectionOrder is missing required core section "${coreKey}"`,
+          });
+        }
+      }
+      for (let i = 0; i < customCount; i++) {
+        const ref = `${CUSTOM_INDEX_PREFIX}${i}`;
+        if (!seen.has(ref)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['sectionOrder'],
+            message: `sectionOrder is missing custom section placeholder "${ref}"`,
+          });
+        }
+      }
     }
+
     if (data.visibleSections) {
       for (const key of Object.keys(data.visibleSections)) {
-        if (!isCoreSectionKey(key)) {
+        if (!isValidCreateRef(key)) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             path: ['visibleSections', key],
-            message: `Create input visibleSections may only reference core section keys; invalid key "${key}"`,
+            message: `Invalid create visibleSections key "${key}"`,
           });
         }
       }
@@ -422,7 +500,7 @@ export const updateResumeDataInputSchema = z
     experience: z.array(updateExperienceInputSchema).optional(),
     education: z.array(updateEducationInputSchema).optional(),
     projects: z.array(updateProjectInputSchema).optional(),
-    skills: z.array(updateSkillCategoryInputSchema).optional(),
+    skillCategories: z.array(updateSkillCategoryInputSchema).optional(),
     certifications: z.array(updateCertificationInputSchema).optional(),
     achievements: z.array(updateAchievementInputSchema).optional(),
     publications: z.array(updatePublicationInputSchema).optional(),
@@ -457,44 +535,73 @@ export function buildDefaultSectionOrder(customSections: CustomSection[]): strin
   return [...CORE_SECTION_KEYS, ...customSections.map((cs) => customSectionRef(cs.id))];
 }
 
+function resolveSectionPlaceholder(
+  key: string,
+  newCustomIdsByIndex: string[]
+): string {
+  const idx = parseCustomIndexPlaceholder(key);
+  if (idx === null) return key;
+  if (Number.isNaN(idx) || idx < 0 || idx >= newCustomIdsByIndex.length) {
+    throw new AppError(
+      `Invalid section placeholder "${key}": index out of bounds for newly added custom sections`,
+      400
+    );
+  }
+  return customSectionRef(newCustomIdsByIndex[idx]);
+}
+
 /**
  * Assigns backend UUIDs to all repeatable sections and entries in a newly created ResumeData structure.
+ * Resolves any `custom-index:<n>` placeholders before validating canonical ResumeData.
  */
 export function assignResumeDataIds(input: CreateResumeDataInput): ResumeData {
-  const customSections: CustomSection[] = (input.customSections ?? []).map((cs) => ({
-    id: randomUUID(),
-    title: cs.title,
-    entries: (cs.entries ?? []).map((entry) => ({
-      ...entry,
+  const customSections: CustomSection[] = (input.customSections ?? []).map((cs) => {
+    const validatedCs = createCustomSectionInputSchema.parse(cs);
+    return {
       id: randomUUID(),
-      highlights: entry.highlights ?? [],
-      technologies: entry.technologies ?? [],
-      links: (entry.links ?? []).map((l) => ({
-        ...l,
+      title: validatedCs.title,
+      entries: (validatedCs.entries ?? []).map((entry) => ({
+        ...entry,
         id: randomUUID(),
+        highlights: entry.highlights ?? [],
+        technologies: entry.technologies ?? [],
+        links: (entry.links ?? []).map((l) => ({
+          ...l,
+          id: randomUUID(),
+        })),
       })),
-    })),
-  }));
+    };
+  });
 
-  const skills: SkillCategory[] = (input.skills ?? []).map((cat) => ({
-    id: randomUUID(),
-    category: cat.category,
-    skills: (cat.skills ?? []).map((s) => ({
+  const newCustomIds = customSections.map((cs) => cs.id);
+
+  const skillCategories: SkillCategory[] = (input.skillCategories ?? []).map((cat) => {
+    const validatedCat = createSkillCategoryInputSchema.parse(cat);
+    return {
       id: randomUUID(),
-      name: s.name,
-      ...(s.level !== undefined ? { level: s.level } : {}),
-    })),
-  }));
+      category: validatedCat.category,
+      skills: (validatedCat.skills ?? []).map((s) => ({
+        id: randomUUID(),
+        name: s.name,
+        ...(s.level !== undefined ? { level: s.level } : {}),
+      })),
+    };
+  });
 
-  const defaultOrder = buildDefaultSectionOrder(customSections);
-  const customRefs = customSections.map((cs) => customSectionRef(cs.id));
   const sectionOrder = input.sectionOrder
-    ? [...input.sectionOrder, ...customRefs.filter((ref) => !input.sectionOrder!.includes(ref))]
-    : defaultOrder;
+    ? input.sectionOrder.map((entry) => resolveSectionPlaceholder(entry, newCustomIds))
+    : buildDefaultSectionOrder(customSections);
+
+  const resolvedVisibleInput: Record<string, boolean> = {};
+  if (input.visibleSections) {
+    for (const [k, v] of Object.entries(input.visibleSections)) {
+      resolvedVisibleInput[resolveSectionPlaceholder(k, newCustomIds)] = v;
+    }
+  }
 
   const visibleSections = {
     ...buildDefaultVisibleSections(customSections),
-    ...(input.visibleSections ?? {}),
+    ...resolvedVisibleInput,
   };
 
   return resumeDataSchema.parse({
@@ -527,7 +634,7 @@ export function assignResumeDataIds(input: CreateResumeDataInput): ResumeData {
       technologies: item.technologies ?? [],
       metrics: item.metrics ?? [],
     })),
-    skills,
+    skillCategories,
     certifications: (input.certifications ?? []).map((item) => ({
       ...item,
       id: randomUUID(),
@@ -573,12 +680,16 @@ function mapCollectionById<T extends { id?: string }, R extends { id: string }>(
 
 /**
  * Merges client updates into an existing ResumeData snapshot while strictly preserving
- * existing backend UUIDs and assigning new UUIDs only to newly added entities.
+ * existing backend UUIDs, rejecting missing required fields on newly added items,
+ * resolving any `custom-index:<n>` placeholders for newly created custom sections,
+ * and validating complete sectionOrder integrity.
  */
 export function normalizeResumeDataForUpdate(
   update: UpdateResumeDataInput,
   existing: ResumeData
 ): ResumeData {
+  const newlyCreatedCustomIds: string[] = [];
+
   const customSections = mapCollectionById(
     update.customSections,
     existing.customSections,
@@ -598,56 +709,65 @@ export function normalizeResumeDataForUpdate(
             entryUpdate.links,
             foundEntry.links,
             (foundLink, linkUpdate) => ({ ...foundLink, ...linkUpdate, id: foundLink.id }),
-            (newLink) => ({ id: randomUUID(), label: newLink.label ?? '', url: newLink.url ?? '' })
+            (newLink) => {
+              const validated = createLinkInputSchema.parse(newLink);
+              return { id: randomUUID(), ...validated };
+            }
           ),
         }),
-        (newEntry) => ({
-          id: randomUUID(),
-          title: newEntry.title ?? '',
-          subtitle: newEntry.subtitle,
-          description: newEntry.description,
-          date: newEntry.date,
-          startDate: newEntry.startDate,
-          endDate: newEntry.endDate,
-          isCurrent: newEntry.isCurrent,
-          location: newEntry.location,
-          highlights: newEntry.highlights ?? [],
-          technologies: newEntry.technologies ?? [],
-          links: (newEntry.links ?? []).map((l) => ({
+        (newEntry) => {
+          const validated = createCustomEntryInputSchema.parse(newEntry);
+          return {
             id: randomUUID(),
-            label: l.label ?? '',
-            url: l.url ?? '',
-          })),
-        })
+            title: validated.title,
+            subtitle: validated.subtitle,
+            description: validated.description,
+            date: validated.date,
+            startDate: validated.startDate,
+            endDate: validated.endDate,
+            isCurrent: validated.isCurrent,
+            location: validated.location,
+            highlights: validated.highlights ?? [],
+            technologies: validated.technologies ?? [],
+            links: (validated.links ?? []).map((l) => ({
+              id: randomUUID(),
+              ...l,
+            })),
+          };
+        }
       ),
     }),
-    (newSection) => ({
-      id: randomUUID(),
-      title: newSection.title ?? 'Custom Section',
-      entries: (newSection.entries ?? []).map((entry) => ({
-        id: randomUUID(),
-        title: entry.title ?? '',
-        subtitle: entry.subtitle,
-        description: entry.description,
-        date: entry.date,
-        startDate: entry.startDate,
-        endDate: entry.endDate,
-        isCurrent: entry.isCurrent,
-        location: entry.location,
-        highlights: entry.highlights ?? [],
-        technologies: entry.technologies ?? [],
-        links: (entry.links ?? []).map((l) => ({
+    (newSection) => {
+      const validated = createCustomSectionInputSchema.parse(newSection);
+      const id = randomUUID();
+      newlyCreatedCustomIds.push(id);
+      return {
+        id,
+        title: validated.title,
+        entries: (validated.entries ?? []).map((entry) => ({
           id: randomUUID(),
-          label: l.label ?? '',
-          url: l.url ?? '',
+          title: entry.title,
+          subtitle: entry.subtitle,
+          description: entry.description,
+          date: entry.date,
+          startDate: entry.startDate,
+          endDate: entry.endDate,
+          isCurrent: entry.isCurrent,
+          location: entry.location,
+          highlights: entry.highlights ?? [],
+          technologies: entry.technologies ?? [],
+          links: (entry.links ?? []).map((l) => ({
+            id: randomUUID(),
+            ...l,
+          })),
         })),
-      })),
-    })
+      };
+    }
   );
 
-  const skills = mapCollectionById(
-    update.skills,
-    existing.skills,
+  const skillCategories = mapCollectionById(
+    update.skillCategories,
+    existing.skillCategories,
     (foundCat, catUpdate) => ({
       id: foundCat.id,
       category: catUpdate.category ?? foundCat.category,
@@ -659,56 +779,66 @@ export function normalizeResumeDataForUpdate(
           ...skillUpdate,
           id: foundSkill.id,
         }),
-        (newSkill) => ({
-          id: randomUUID(),
-          name: newSkill.name ?? '',
-          ...(newSkill.level !== undefined ? { level: newSkill.level } : {}),
-        })
+        (newSkill) => {
+          const validated = createSkillItemInputSchema.parse(newSkill);
+          return {
+            id: randomUUID(),
+            name: validated.name,
+            ...(validated.level !== undefined ? { level: validated.level } : {}),
+          };
+        }
       ),
     }),
-    (newCat) => ({
-      id: randomUUID(),
-      category: newCat.category ?? 'General',
-      skills: (newCat.skills ?? []).map((s) => ({
+    (newCat) => {
+      const validated = createSkillCategoryInputSchema.parse(newCat);
+      return {
         id: randomUUID(),
-        name: s.name ?? '',
-        ...(s.level !== undefined ? { level: s.level } : {}),
-      })),
-    })
+        category: validated.category,
+        skills: (validated.skills ?? []).map((s) => ({
+          id: randomUUID(),
+          name: s.name,
+          ...(s.level !== undefined ? { level: s.level } : {}),
+        })),
+      };
+    }
   );
 
   const validCustomRefs = new Set(customSections.map((cs) => customSectionRef(cs.id)));
 
-  // Keep existing sectionOrder (filtering deleted custom sections, appending newly added custom sections)
+  // Assign custom-section IDs before validating sectionOrder references
   let sectionOrder: string[];
   if (update.sectionOrder) {
-    sectionOrder = [
-      ...update.sectionOrder,
-      ...customSections
-        .map((cs) => customSectionRef(cs.id))
-        .filter((ref) => !update.sectionOrder!.includes(ref)),
-    ];
+    sectionOrder = update.sectionOrder.map((entry) =>
+      resolveSectionPlaceholder(entry, newlyCreatedCustomIds)
+    );
   } else {
+    // Preserve existing section ordering, prune deleted custom sections, and append newly added ones
     const preserved = existing.sectionOrder.filter(
       (key) => isCoreSectionKey(key) || validCustomRefs.has(key)
     );
-    const addedRefs = customSections
+    const missingCore = CORE_SECTION_KEYS.filter((k) => !preserved.includes(k));
+    const addedCustomRefs = customSections
       .map((cs) => customSectionRef(cs.id))
       .filter((ref) => !preserved.includes(ref));
-    sectionOrder = [...preserved, ...addedRefs];
+    sectionOrder = [...preserved, ...missingCore, ...addedCustomRefs];
   }
 
-  // Prune deleted custom section keys from visibleSections and default newly added custom sections to true
-  const baseVisibility = update.visibleSections ?? existing.visibleSections;
+  // Keep visibleSections independent of sectionOrder
   const visibleSections: Record<string, boolean> = {};
-  for (const [k, v] of Object.entries(baseVisibility)) {
-    if (isCoreSectionKey(k) || validCustomRefs.has(k)) {
-      visibleSections[k] = v;
+  if (update.visibleSections) {
+    for (const [k, v] of Object.entries(update.visibleSections)) {
+      visibleSections[resolveSectionPlaceholder(k, newlyCreatedCustomIds)] = v;
     }
-  }
-  for (const ref of validCustomRefs) {
-    if (visibleSections[ref] === undefined) {
-      visibleSections[ref] = true;
+  } else {
+    for (const [k, v] of Object.entries(existing.visibleSections)) {
+      if (isCoreSectionKey(k) || validCustomRefs.has(k)) {
+        visibleSections[k] = v;
+      }
+    }
+    for (const ref of validCustomRefs) {
+      if (visibleSections[ref] === undefined) {
+        visibleSections[ref] = true;
+      }
     }
   }
 
@@ -722,104 +852,110 @@ export function normalizeResumeDataForUpdate(
       update.links,
       existing.links,
       (found, rest) => ({ ...found, ...rest, id: found.id }),
-      (item) => ({ id: randomUUID(), label: item.label ?? '', url: item.url ?? '' })
+      (item) => {
+        const validated = createLinkInputSchema.parse(item);
+        return { id: randomUUID(), ...validated };
+      }
     ),
     experience: mapCollectionById(
       update.experience,
       existing.experience,
       (found, rest) => ({ ...found, ...rest, id: found.id }),
-      (item) => ({
-        id: randomUUID(),
-        company: item.company ?? '',
-        position: item.position ?? '',
-        location: item.location,
-        startDate: item.startDate,
-        endDate: item.endDate,
-        isCurrent: item.isCurrent ?? false,
-        description: item.description,
-        highlights: item.highlights ?? [],
-        technologies: item.technologies ?? [],
-      })
+      (item) => {
+        const validated = createExperienceInputSchema.parse(item);
+        return {
+          id: randomUUID(),
+          company: validated.company,
+          position: validated.position,
+          location: validated.location,
+          startDate: validated.startDate,
+          endDate: validated.endDate,
+          isCurrent: validated.isCurrent ?? false,
+          description: validated.description,
+          highlights: validated.highlights ?? [],
+          technologies: validated.technologies ?? [],
+        };
+      }
     ),
     education: mapCollectionById(
       update.education,
       existing.education,
       (found, rest) => ({ ...found, ...rest, id: found.id }),
-      (item) => ({
-        id: randomUUID(),
-        institution: item.institution ?? '',
-        degree: item.degree,
-        fieldOfStudy: item.fieldOfStudy,
-        location: item.location,
-        startDate: item.startDate,
-        endDate: item.endDate,
-        isCurrent: item.isCurrent ?? false,
-        grade: item.grade,
-        description: item.description,
-        honors: item.honors ?? [],
-        coursework: item.coursework ?? [],
-      })
+      (item) => {
+        const validated = createEducationInputSchema.parse(item);
+        return {
+          id: randomUUID(),
+          institution: validated.institution,
+          degree: validated.degree,
+          fieldOfStudy: validated.fieldOfStudy,
+          location: validated.location,
+          startDate: validated.startDate,
+          endDate: validated.endDate,
+          isCurrent: validated.isCurrent ?? false,
+          grade: validated.grade,
+          description: validated.description,
+          honors: validated.honors ?? [],
+          coursework: validated.coursework ?? [],
+        };
+      }
     ),
     projects: mapCollectionById(
       update.projects,
       existing.projects,
       (found, rest) => ({ ...found, ...rest, id: found.id }),
-      (item) => ({
-        id: randomUUID(),
-        name: item.name ?? '',
-        tagline: item.tagline,
-        role: item.role,
-        url: item.url,
-        githubUrl: item.githubUrl,
-        startDate: item.startDate,
-        endDate: item.endDate,
-        isCurrent: item.isCurrent ?? false,
-        description: item.description,
-        highlights: item.highlights ?? [],
-        technologies: item.technologies ?? [],
-        metrics: item.metrics ?? [],
-      })
+      (item) => {
+        const validated = createProjectInputSchema.parse(item);
+        return {
+          id: randomUUID(),
+          name: validated.name,
+          tagline: validated.tagline,
+          role: validated.role,
+          url: validated.url,
+          githubUrl: validated.githubUrl,
+          startDate: validated.startDate,
+          endDate: validated.endDate,
+          isCurrent: validated.isCurrent ?? false,
+          description: validated.description,
+          highlights: validated.highlights ?? [],
+          technologies: validated.technologies ?? [],
+          metrics: validated.metrics ?? [],
+        };
+      }
     ),
-    skills,
+    skillCategories,
     certifications: mapCollectionById(
       update.certifications,
       existing.certifications,
       (found, rest) => ({ ...found, ...rest, id: found.id }),
-      (item) => ({
-        id: randomUUID(),
-        name: item.name ?? '',
-        issuer: item.issuer,
-        issueDate: item.issueDate,
-        expiryDate: item.expiryDate,
-        url: item.url,
-        credentialId: item.credentialId,
-      })
+      (item) => {
+        const validated = createCertificationInputSchema.parse(item);
+        return { id: randomUUID(), ...validated };
+      }
     ),
     achievements: mapCollectionById(
       update.achievements,
       existing.achievements,
       (found, rest) => ({ ...found, ...rest, id: found.id }),
-      (item) => ({
-        id: randomUUID(),
-        title: item.title ?? '',
-        issuer: item.issuer,
-        date: item.date,
-        description: item.description,
-        metric: item.metric,
-      })
+      (item) => {
+        const validated = createAchievementInputSchema.parse(item);
+        return { id: randomUUID(), ...validated };
+      }
     ),
     publications: mapCollectionById(
       update.publications,
       existing.publications,
       (found, rest) => ({ ...found, ...rest, id: found.id }),
-      (item) => ({
-        id: randomUUID(),
-        title: item.title ?? '',
-        publisher: item.publisher,
-        date: item.date,
-        url: item.url,
-        authors: item.authors ?? [],
-      })
+      (item) => {
+        const validated = createPublicationInputSchema.parse(item);
+        return {
+          id: randomUUID(),
+          title: validated.title,
+          publisher: validated.publisher,
+          date: validated.date,
+          url: validated.url,
+          authors: validated.authors ?? [],
+        };
+      }
     ),
     customSections,
     sectionOrder,

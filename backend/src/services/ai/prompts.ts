@@ -70,7 +70,7 @@ OUTPUT JSON SCHEMA:
       "metrics": ["string"]
     }
   ],
-  "skills": [
+  "skillCategories": [
     {
       "category": "string (e.g. Languages, Frameworks, Cloud & DevOps, or General)",
       "skills": [

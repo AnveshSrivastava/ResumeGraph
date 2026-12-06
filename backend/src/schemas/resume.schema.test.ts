@@ -78,7 +78,7 @@ describe('Canonical ResumeData v2 Schema & Backend ID Generation Tests', () => {
         metrics: [],
       },
     ],
-    skills: [
+    skillCategories: [
       {
         id: '66666666-6666-6666-6666-666666666666',
         category: 'Languages',
@@ -130,12 +130,12 @@ describe('Canonical ResumeData v2 Schema & Backend ID Generation Tests', () => {
     sectionOrder: [...CORE_SECTION_KEYS, customSectionRef(customSectionId)],
     visibleSections: {
       summary: true,
-      experience: true,
+      experience: false,
       [customSectionRef(customSectionId)]: true,
     },
   };
 
-  it('validates a complete, valid stored ResumeData v2 object with customSections', () => {
+  it('validates a complete, valid stored ResumeData v2 object with skillCategories and customSections', () => {
     const parsed = resumeDataSchema.safeParse(validStoredResume);
     expect(parsed.success).toBe(true);
   });
@@ -143,50 +143,80 @@ describe('Canonical ResumeData v2 Schema & Backend ID Generation Tests', () => {
   it('rejects duplicate entries in sectionOrder', () => {
     const invalid = {
       ...validStoredResume,
-      sectionOrder: ['summary', 'experience', 'summary'],
+      sectionOrder: [...validStoredResume.sectionOrder, 'summary'],
     };
-    const parsed = resumeDataSchema.safeParse(invalid);
-    expect(parsed.success).toBe(false);
+    expect(resumeDataSchema.safeParse(invalid).success).toBe(false);
   });
 
-  it('rejects invalid or dangling section references in sectionOrder and visibleSections', () => {
-    const invalidOrder = {
+  it('rejects incomplete sectionOrder missing a core or custom section', () => {
+    const missingCore = {
       ...validStoredResume,
-      sectionOrder: ['summary', 'custom:non-existent-id'],
+      sectionOrder: validStoredResume.sectionOrder.filter((k) => k !== 'publications'),
     };
-    expect(resumeDataSchema.safeParse(invalidOrder).success).toBe(false);
+    expect(resumeDataSchema.safeParse(missingCore).success).toBe(false);
 
-    const invalidVisibility = {
+    const missingCustom = {
       ...validStoredResume,
-      visibleSections: { unknownSection: true },
+      sectionOrder: [...CORE_SECTION_KEYS],
     };
-    expect(resumeDataSchema.safeParse(invalidVisibility).success).toBe(false);
+    expect(resumeDataSchema.safeParse(missingCustom).success).toBe(false);
   });
 
-  it('rejects stored ResumeData if an entity ID is missing or empty', () => {
-    const invalidData = {
-      ...validStoredResume,
-      education: [{ id: '', institution: 'UC Berkeley' }],
-    };
-    expect(resumeDataSchema.safeParse(invalidData).success).toBe(false);
+  it('rejects invalid, dangling, or unresolved placeholder references in sectionOrder and visibleSections', () => {
+    expect(
+      resumeDataSchema.safeParse({
+        ...validStoredResume,
+        sectionOrder: [...CORE_SECTION_KEYS, 'custom:non-existent-id'],
+      }).success
+    ).toBe(false);
+
+    expect(
+      resumeDataSchema.safeParse({
+        ...validStoredResume,
+        sectionOrder: [...CORE_SECTION_KEYS, 'custom-index:0'],
+      }).success
+    ).toBe(false);
+
+    expect(
+      resumeDataSchema.safeParse({
+        ...validStoredResume,
+        visibleSections: { unknownSection: true },
+      }).success
+    ).toBe(false);
   });
 
-  it('rejects stored ResumeData if personalInfo.fullName is missing', () => {
-    const invalidData = {
+  it('keeps visibleSections independent of sectionOrder', () => {
+    const hiddenSectionResume = {
       ...validStoredResume,
-      personalInfo: { fullName: '' },
+      visibleSections: { publications: false },
     };
-    expect(resumeDataSchema.safeParse(invalidData).success).toBe(false);
+    expect(resumeDataSchema.safeParse(hiddenSectionResume).success).toBe(true);
   });
 
-  it('validates client create input including customSections without IDs', () => {
+  it('rejects stored ResumeData if an entity ID or fullName is missing or empty', () => {
+    expect(
+      resumeDataSchema.safeParse({
+        ...validStoredResume,
+        education: [{ id: '', institution: 'UC Berkeley' }],
+      }).success
+    ).toBe(false);
+
+    expect(
+      resumeDataSchema.safeParse({
+        ...validStoredResume,
+        personalInfo: { fullName: '' },
+      }).success
+    ).toBe(false);
+  });
+
+  it('validates client create input including customSections and custom-index ordering without IDs', () => {
     const clientInput: CreateResumeDataInput = {
       personalInfo: { fullName: 'Alex Rivera' },
       links: [{ label: 'GitHub', url: 'https://github.com' }],
       education: [{ institution: 'UC Berkeley' }],
       experience: [{ company: 'TechCorp', position: 'Engineer', technologies: ['Go'] }],
       projects: [{ name: 'Project Alpha' }],
-      skills: [{ category: 'Languages', skills: [{ name: 'TypeScript', level: 'Expert' }] }],
+      skillCategories: [{ category: 'Languages', skills: [{ name: 'TypeScript', level: 'Expert' }] }],
       certifications: [{ name: 'AWS Certified' }],
       achievements: [{ title: 'Dean’s List' }],
       publications: [{ title: 'Paper A', authors: ['Alex Rivera'] }],
@@ -204,10 +234,17 @@ describe('Canonical ResumeData v2 Schema & Backend ID Generation Tests', () => {
           ],
         },
       ],
+      sectionOrder: ['summary', 'custom-index:0', 'experience', 'projects', 'skills', 'education', 'links', 'certifications', 'achievements', 'publications'],
+      visibleSections: { 'custom-index:0': false },
     };
 
-    const parsed = createResumeDataInputSchema.safeParse(clientInput);
-    expect(parsed.success).toBe(true);
+    expect(createResumeDataInputSchema.safeParse(clientInput).success).toBe(true);
+
+    const assigned = assignResumeDataIds(clientInput);
+    const csId = assigned.customSections[0].id;
+    expect(assigned.sectionOrder[1]).toBe(customSectionRef(csId));
+    expect(assigned.sectionOrder.some((s) => s.startsWith('custom-index:'))).toBe(false);
+    expect(assigned.visibleSections[customSectionRef(csId)]).toBe(false);
   });
 
   it('strictly rejects client-supplied id on create schemas', () => {
@@ -223,14 +260,14 @@ describe('Canonical ResumeData v2 Schema & Backend ID Generation Tests', () => {
     ).toBe(false);
   });
 
-  it('assignResumeDataIds generates unique UUIDs for all entities including custom sections and populates sectionOrder', () => {
+  it('assignResumeDataIds generates unique UUIDs for all entities including skillCategories and customSections', () => {
     const clientInput: CreateResumeDataInput = {
       personalInfo: { fullName: 'Alex Rivera' },
       links: [{ label: 'GitHub', url: 'https://github.com' }],
       education: [{ institution: 'MIT' }],
       experience: [{ company: 'Acme', position: 'Lead' }],
       projects: [{ name: 'Proj 1' }, { name: 'Proj 2' }],
-      skills: [{ category: 'Languages', skills: [{ name: 'Python', level: 'Expert' }] }],
+      skillCategories: [{ category: 'Languages', skills: [{ name: 'Python', level: 'Expert' }] }],
       certifications: [{ name: 'Cert A' }],
       achievements: [{ title: 'Award B' }],
       publications: [{ title: 'Pub C' }],
@@ -259,8 +296,8 @@ describe('Canonical ResumeData v2 Schema & Backend ID Generation Tests', () => {
       ...result.education.map((e) => e.id),
       ...result.experience.map((e) => e.id),
       ...result.projects.map((p) => p.id),
-      ...result.skills.map((s) => s.id),
-      ...result.skills.flatMap((s) => s.skills.map((sk) => sk.id)),
+      ...result.skillCategories.map((s) => s.id),
+      ...result.skillCategories.flatMap((s) => s.skills.map((sk) => sk.id)),
       ...result.certifications.map((c) => c.id),
       ...result.achievements.map((a) => a.id),
       ...result.publications.map((p) => p.id),
@@ -276,50 +313,87 @@ describe('Canonical ResumeData v2 Schema & Backend ID Generation Tests', () => {
     }
   });
 
-  it('update semantics: preserves existing entity IDs, updates matching items, and assigns UUIDs to new items', () => {
-    const existing = validStoredResume;
-    const projAAA = existing.projects[0].id;
-    const projBBB = existing.projects[1].id;
+  it('update semantics: preserves existing custom-section ordering when sectionOrder is omitted, handles added & deleted custom sections', () => {
+    const customSec2Id = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+    const baseWithTwoCustom: ResumeData = {
+      ...validStoredResume,
+      customSections: [
+        ...validStoredResume.customSections,
+        { id: customSec2Id, title: 'Speaking', entries: [] },
+      ],
+      sectionOrder: [
+        'summary',
+        customSectionRef(customSec2Id),
+        'experience',
+        customSectionRef(customSectionId),
+        'projects',
+        'skills',
+        'education',
+        'links',
+        'certifications',
+        'achievements',
+        'publications',
+      ],
+    };
 
+    // Keep customSec2, delete customSectionId, add a new custom section without specifying sectionOrder
     const merged = normalizeResumeDataForUpdate(
       {
-        projects: [
-          { id: projAAA, name: 'NOVA Updated' },
-          { id: projBBB, name: 'Job Scraper' },
-          { name: 'ResumeGraph', description: 'Structured resume diff engine' },
-        ],
         customSections: [
-          {
-            id: customSectionId,
-            title: 'Open Source Contributions',
-            entries: [
-              { id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', title: 'Drizzle ORM Adapter v2' },
-              { title: 'Vitest Plugin' },
-            ],
-          },
-          {
-            title: 'Speaking',
-            entries: [{ title: 'Systems Conf 2026' }],
-          },
+          { id: customSec2Id, title: 'Speaking & Talks' },
+          { title: 'Volunteer Work', entries: [{ title: 'Code Mentor' }] },
         ],
       },
-      existing
+      baseWithTwoCustom
     );
 
-    expect(merged.projects).toHaveLength(3);
-    expect(merged.projects[0].id).toBe(projAAA);
-    expect(merged.projects[0].name).toBe('NOVA Updated');
-    expect(merged.projects[1].id).toBe(projBBB);
-    expect(merged.projects[2].id).toMatch(/^[0-9a-f-]{36}$/i);
-
     expect(merged.customSections).toHaveLength(2);
-    expect(merged.customSections[0].id).toBe(customSectionId);
-    expect(merged.customSections[0].entries[0].id).toBe('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');
-    expect(merged.customSections[0].entries[1].id).toMatch(/^[0-9a-f-]{36}$/i);
-    expect(merged.sectionOrder).toContain(customSectionRef(merged.customSections[1].id));
+    const newSecRef = customSectionRef(merged.customSections[1].id);
+    expect(merged.sectionOrder).toEqual([
+      'summary',
+      customSectionRef(customSec2Id),
+      'experience',
+      'projects',
+      'skills',
+      'education',
+      'links',
+      'certifications',
+      'achievements',
+      'publications',
+      newSecRef,
+    ]);
   });
 
-  it('update semantics: handles reordered entities strictly by ID, not array index', () => {
+  it('update semantics: rejects missing title on newly added custom section and missing category on newly added skillCategory', () => {
+    expect(() =>
+      normalizeResumeDataForUpdate(
+        {
+          customSections: [{ entries: [{ title: 'Entry' }] }],
+        },
+        validStoredResume
+      )
+    ).toThrow();
+
+    expect(() =>
+      normalizeResumeDataForUpdate(
+        {
+          skillCategories: [{ skills: [{ name: 'Go' }] }],
+        },
+        validStoredResume
+      )
+    ).toThrow();
+
+    expect(() =>
+      normalizeResumeDataForUpdate(
+        {
+          experience: [{ position: 'Staff Engineer' }],
+        },
+        validStoredResume
+      )
+    ).toThrow();
+  });
+
+  it('update semantics: resolves custom-index:<n> on update and preserves existing IDs across reordered entities', () => {
     const existing = validStoredResume;
     const projAAA = existing.projects[0].id;
     const projBBB = existing.projects[1].id;
@@ -330,12 +404,32 @@ describe('Canonical ResumeData v2 Schema & Backend ID Generation Tests', () => {
           { id: projBBB, name: 'Job Scraper Reordered' },
           { id: projAAA, name: 'NOVA Reordered' },
         ],
+        customSections: [
+          { id: customSectionId, title: 'Open Source Contributions' },
+          { title: 'Patents', entries: [{ title: 'Patent #1' }] },
+        ],
+        sectionOrder: [
+          'custom-index:0',
+          'summary',
+          'experience',
+          'projects',
+          'skills',
+          'education',
+          'links',
+          'certifications',
+          'achievements',
+          'publications',
+          customSectionRef(customSectionId),
+        ],
       },
       existing
     );
 
     expect(merged.projects[0].id).toBe(projBBB);
     expect(merged.projects[1].id).toBe(projAAA);
+    const patentsId = merged.customSections[1].id;
+    expect(merged.sectionOrder[0]).toBe(customSectionRef(patentsId));
+    expect(merged.sectionOrder.some((s) => s.startsWith('custom-index:'))).toBe(false);
   });
 
   it('update semantics: rejects non-existent entity ID', () => {
@@ -350,10 +444,11 @@ describe('Canonical ResumeData v2 Schema & Backend ID Generation Tests', () => {
   });
 
   it('validates createResumeRequestSchema with title and data', () => {
-    const parsed = createResumeRequestSchema.safeParse({
-      title: 'Full Stack Resume 2026',
-      data: { personalInfo: { fullName: 'Alex Rivera' } },
-    });
-    expect(parsed.success).toBe(true);
+    expect(
+      createResumeRequestSchema.safeParse({
+        title: 'Full Stack Resume 2026',
+        data: { personalInfo: { fullName: 'Alex Rivera' } },
+      }).success
+    ).toBe(true);
   });
 });
