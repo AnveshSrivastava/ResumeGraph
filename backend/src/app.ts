@@ -2,12 +2,12 @@ import express, { Express } from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import { env, Env } from './config/env';
-import { apiRouter } from './routes/index';
+import { createApiRouter, ApiRouterDeps } from './routes/index';
 import { healthRouter } from './routes/health.router';
 import { notFoundHandler } from './middlewares/notFoundHandler';
 import { errorHandler } from './middlewares/errorHandler';
 
-export function createApp(envConfig: Env = env): Express {
+export function createApp(envConfig: Env = env, deps: ApiRouterDeps = {}): Express {
   const app = express();
 
   // Disable framework fingerprint and configure explicit trusted proxies (defaults to false)
@@ -42,7 +42,7 @@ export function createApp(envConfig: Env = env): Express {
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
   // API Routes
-  app.use('/api', apiRouter);
+  app.use('/api', createApiRouter(envConfig, deps));
   app.use(healthRouter); // Expose /health directly at root level for infrastructure checks
 
   // 404 handler

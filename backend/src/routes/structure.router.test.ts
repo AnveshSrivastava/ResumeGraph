@@ -1,11 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../app';
+import { env } from '../config/env';
+import { sessionService } from '../services/auth/session.service';
 import { resumeStructurer } from '../services/ai/resume.structurer';
 import { CORE_SECTION_KEYS, ResumeData } from '../types/resume';
 
 describe('POST /api/resumes/structure API Endpoint', () => {
   const app = createApp();
+  const csrfToken = 'test-csrf-token-structure';
+  const sessionCookie = `${env.COOKIE_NAME}=test-opaque-session-token-structure`;
 
   const mockStructuredResume: ResumeData = {
     schemaVersion: 2,
@@ -28,15 +32,45 @@ describe('POST /api/resumes/structure API Endpoint', () => {
     visibleSections: {},
   };
 
+  function mockValidSession() {
+    vi.spyOn(sessionService, 'validateSession').mockResolvedValue({
+      user: {
+        id: '11111111-1111-4111-8111-111111111111',
+        email: 'alex@example.com',
+        fullName: 'Alex Rivera',
+      },
+      session: {
+        idHash: 'd'.repeat(64),
+        csrfToken,
+        expiresAt: new Date(Date.now() + 3600_000),
+        createdAt: new Date(),
+      },
+      slid: false,
+    });
+  }
+
   beforeEach(() => {
     vi.restoreAllMocks();
   });
 
+  it('rejects unauthenticated structuring requests with 401 before invoking AI', async () => {
+    const aiSpy = vi.spyOn(resumeStructurer, 'structureResumeText');
+    const res = await request(app)
+      .post('/api/resumes/structure')
+      .send({ text: 'Alex Rivera\nSoftware Engineer' });
+
+    expect(res.status).toBe(401);
+    expect(aiSpy).not.toHaveBeenCalled();
+  });
+
   it('successfully structures raw resume text and returns 200 OK with ResumeData v2', async () => {
+    mockValidSession();
     vi.spyOn(resumeStructurer, 'structureResumeText').mockResolvedValueOnce(mockStructuredResume);
 
     const res = await request(app)
       .post('/api/resumes/structure')
+      .set('Cookie', sessionCookie)
+      .set(env.CSRF_HEADER_NAME, csrfToken)
       .send({ text: 'Alex Rivera\nSoftware Engineer' });
 
     expect(res.status).toBe(200);
@@ -46,13 +80,23 @@ describe('POST /api/resumes/structure API Endpoint', () => {
   });
 
   it('returns 400 Bad Request when text field is empty', async () => {
-    const res = await request(app).post('/api/resumes/structure').send({ text: '' });
+    mockValidSession();
+    const res = await request(app)
+      .post('/api/resumes/structure')
+      .set('Cookie', sessionCookie)
+      .set(env.CSRF_HEADER_NAME, csrfToken)
+      .send({ text: '' });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
   });
 
   it('returns 400 Bad Request when request body is empty ({})', async () => {
-    const res = await request(app).post('/api/resumes/structure').send({});
+    mockValidSession();
+    const res = await request(app)
+      .post('/api/resumes/structure')
+      .set('Cookie', sessionCookie)
+      .set(env.CSRF_HEADER_NAME, csrfToken)
+      .send({});
     expect(res.status).toBe(400);
     expect(res.body.success).toBe(false);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');

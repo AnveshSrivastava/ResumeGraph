@@ -4,6 +4,7 @@ import request from 'supertest';
 import { createApp } from './app';
 import { parseEnv } from './config/env';
 import * as dbModule from './config/db';
+import { sessionService } from './services/auth/session.service';
 
 describe('Application Foundation & Security Safeguard Tests', () => {
   const app = createApp();
@@ -117,5 +118,17 @@ describe('Application Foundation & Security Safeguard Tests', () => {
     });
     const proxiedApp = createApp(proxiedEnv);
     expect(proxiedApp.get('trust proxy')).toBe(1);
+  });
+
+  it('does not query sessionService on public /health or /api/health routes', async () => {
+    vi.spyOn(dbModule, 'checkDatabaseConnection').mockResolvedValue({ connected: true });
+    const sessionSpy = vi.spyOn(sessionService, 'validateSession');
+
+    const res1 = await request(app).get('/health').set('Cookie', 'rf_sid=some-token');
+    const res2 = await request(app).get('/api/health').set('Cookie', 'rf_sid=some-token');
+
+    expect(res1.status).toBe(200);
+    expect(res2.status).toBe(200);
+    expect(sessionSpy).not.toHaveBeenCalled();
   });
 });

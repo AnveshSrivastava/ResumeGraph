@@ -1,10 +1,19 @@
 import { Router } from 'express';
+import { Env, env } from '../config/env';
 import { healthRouter } from './health.router';
-import { resumeRouter } from './resume.router';
+import { createAuthRouter, AuthRouterDeps } from './auth.router';
+import { createResumeRouter, ResumeRouterDeps } from './resume.router';
 
-const router = Router();
+export type ApiRouterDeps = AuthRouterDeps & ResumeRouterDeps;
 
-router.use(healthRouter);
-router.use(resumeRouter);
+export function createApiRouter(envConfig: Env = env, deps: ApiRouterDeps = {}): Router {
+  const router = Router();
 
-export { router as apiRouter };
+  router.use(healthRouter);
+  router.use(createAuthRouter(envConfig, deps));
+  router.use(createResumeRouter(envConfig, deps));
+
+  return router;
+}
+
+export const apiRouter = createApiRouter();

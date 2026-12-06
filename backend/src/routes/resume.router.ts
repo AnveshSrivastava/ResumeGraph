@@ -1,30 +1,51 @@
 import { Router } from 'express';
-import {
-  createResumeHandler,
-  getResumeByIdHandler,
-  listResumesHandler,
-  deleteResumeHandler,
-  uploadResumeHandler,
-  structureResumeHandler,
-  ingestResumeHandler,
-} from '../controllers/resume.controller';
+import { createResumeController } from '../controllers/resume.controller';
 import { uploadResumeMiddleware } from '../middlewares/upload.middleware';
+import { createRequireAuth } from '../middlewares/auth.middleware';
+import { createRequireCsrfAndOrigin } from '../middlewares/csrf.middleware';
+import { Env, env } from '../config/env';
+import { SessionService, sessionService } from '../services/auth/session.service';
+import { ResumeService, resumeService } from '../services/resume.service';
+import { ResumeIngestionService, resumeIngestionService } from '../services/resume-ingestion.service';
 
-const resumeRouter = Router();
+export interface ResumeRouterDeps {
+  sessionService?: SessionService;
+  resumeService?: ResumeService;
+  resumeIngestionService?: ResumeIngestionService;
+}
 
-// End-to-end Ingestion: Upload -> Extract -> Structure -> Persist
-resumeRouter.post('/resumes/ingest', uploadResumeMiddleware, ingestResumeHandler);
+export function createResumeRouter(
+  envConfig: Env = env,
+  deps: ResumeRouterDeps = {}
+): Router {
+  const resumeRouter = Router();
+  const sessions = deps.sessionService ?? sessionService;
+  const controller = createResumeController(
+    deps.resumeService ?? resumeService,
+    deps.resumeIngestionService ?? resumeIngestionService
+  );
+  const requireAuth = createRequireAuth(envConfig, sessions);
+  const requireCsrfAndOrigin = createRequireCsrfAndOrigin(envConfig, sessions);
 
-// Upload & extract raw text from PDF / DOCX
-resumeRouter.post('/resumes/upload', uploadResumeMiddleware, uploadResumeHandler);
+  // Enforce session authentication and CSRF/Origin protection BEFORE Multer buffering or handlers
+  resumeRouter.use('/resumes', requireAuth, requireCsrfAndOrigin);
 
-// AI Structuring from raw text
-resumeRouter.post('/resumes/structure', structureResumeHandler);
+  // End-to-end Ingestion: Auth -> CSRF -> Multer -> Extract -> Structure -> Persist
+  resumeRouter.post('/resumes/ingest', uploadResumeMiddleware, controller.ingestResumeHandler);
 
-// CRUD operations
-resumeRouter.post('/resumes', createResumeHandler);
-resumeRouter.get('/resumes', listResumesHandler);
-resumeRouter.get('/resumes/:id', getResumeByIdHandler);
-resumeRouter.delete('/resumes/:id', deleteResumeHandler);
+  // Upload & extract raw text from PDF / DOCX
+  resumeRouter.post('/resumes/upload', uploadResumeMiddleware, controller.uploadResumeHandler);
 
-export { resumeRouter };
+  // AI Structuring from raw text
+  resumeRouter.post('/resumes/structure', controller.structureResumeHandler);
+
+  // CRUD operations
+  resumeRouter.post('/resumes', controller.createResumeHandler);
+  resumeRouter.get('/resumes', controller.listResumesHandler);
+  resumeRouter.get('/resumes/:id', controller.getResumeByIdHandler);
+  resumeRouter.delete('/resumes/:id', controller.deleteResumeHandler);
+
+  return resumeRouter;
+}
+
+export const resumeRouter = createResumeRouter();

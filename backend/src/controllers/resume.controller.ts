@@ -1,8 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
-import { resumeService } from '../services/resume.service';
+import { ResumeService, resumeService } from '../services/resume.service';
 import { documentExtractionService } from '../services/extraction/document.service';
 import { resumeStructurer } from '../services/ai/resume.structurer';
-import { resumeIngestionService } from '../services/resume-ingestion.service';
+import { ResumeIngestionService, resumeIngestionService } from '../services/resume-ingestion.service';
 import {
   createResumeRequestSchema,
   structureResumeRequestSchema,
@@ -21,161 +21,183 @@ function requireAuthenticatedUserId(req: Request): string {
   return uuidParamSchema.parse(req.user.id);
 }
 
-export async function ingestResumeHandler(
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
-  try {
-    const userId = requireAuthenticatedUserId(req);
+export function createResumeController(
+  resSvc: ResumeService = resumeService,
+  ingestionSvc: ResumeIngestionService = resumeIngestionService
+) {
+  return {
+    ingestResumeHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
 
-    if (!req.file) {
-      throw new AppError('No resume file provided. Please attach a file under field name "resume"', 400);
-    }
+        if (!req.file) {
+          throw new AppError(
+            'No resume file provided. Please attach a file under field name "resume"',
+            400
+          );
+        }
 
-    const ingested = await resumeIngestionService.ingestResume(
-      userId,
-      req.file.buffer,
-      req.file.originalname,
-      req.file.mimetype
-    );
+        const ingested = await ingestionSvc.ingestResume(
+          userId,
+          req.file.buffer,
+          req.file.originalname,
+          req.file.mimetype
+        );
 
-    res.status(201).json({
-      success: true,
-      data: ingested,
-    });
-  } catch (error) {
-    next(error);
-  }
+        res.status(201).json({
+          success: true,
+          data: ingested,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    structureResumeHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        requireAuthenticatedUserId(req);
+        const validated = structureResumeRequestSchema.parse(req.body);
+        const structuredData = await resumeStructurer.structureResumeText(validated.text);
+
+        res.status(200).json({
+          success: true,
+          data: structuredData,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    uploadResumeHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        requireAuthenticatedUserId(req);
+        if (!req.file) {
+          throw new AppError('No resume file uploaded', 400);
+        }
+
+        const extracted = await documentExtractionService.extractDocumentText(
+          req.file.buffer,
+          req.file.originalname,
+          req.file.mimetype
+        );
+
+        res.status(200).json({
+          success: true,
+          data: extracted,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    createResumeHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const validated = createResumeRequestSchema.parse(req.body);
+        const result = await resSvc.createResume(
+          userId,
+          validated.title,
+          validated.data,
+          validated.initialCommitMessage
+        );
+
+        res.status(201).json({
+          success: true,
+          data: result,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    getResumeByIdHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const result = await resSvc.getResumeById(resumeId, userId);
+
+        if (!result) {
+          throw new AppError(`Resume not found with id: ${resumeId}`, 404);
+        }
+
+        res.status(200).json({
+          success: true,
+          data: result,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    listResumesHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const results = await resSvc.listResumes(userId);
+
+        res.status(200).json({
+          success: true,
+          data: results,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    deleteResumeHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const deleted = await resSvc.softDeleteResume(resumeId, userId);
+
+        if (!deleted) {
+          throw new AppError(`Resume not found with id: ${resumeId}`, 404);
+        }
+
+        res.status(200).json({
+          success: true,
+          message: 'Resume successfully deleted',
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+  };
 }
 
-export async function structureResumeHandler(
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
-  try {
-    const validated = structureResumeRequestSchema.parse(req.body);
-    const structuredData = await resumeStructurer.structureResumeText(validated.text);
+const defaultController = createResumeController();
 
-    res.status(200).json({
-      success: true,
-      data: structuredData,
-    });
-  } catch (error) {
-    next(error);
-  }
-}
-
-export async function uploadResumeHandler(
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
-  try {
-    if (!req.file) {
-      throw new AppError('No resume file uploaded', 400);
-    }
-
-    const extracted = await documentExtractionService.extractDocumentText(
-      req.file.buffer,
-      req.file.originalname,
-      req.file.mimetype
-    );
-
-    res.status(200).json({
-      success: true,
-      data: extracted,
-    });
-  } catch (error) {
-    next(error);
-  }
-}
-
-export async function createResumeHandler(
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
-  try {
-    const userId = requireAuthenticatedUserId(req);
-    const validated = createResumeRequestSchema.parse(req.body);
-    const result = await resumeService.createResume(
-      userId,
-      validated.title,
-      validated.data,
-      validated.initialCommitMessage
-    );
-
-    res.status(201).json({
-      success: true,
-      data: result,
-    });
-  } catch (error) {
-    next(error);
-  }
-}
-
-export async function getResumeByIdHandler(
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
-  try {
-    const userId = requireAuthenticatedUserId(req);
-    const resumeId = uuidParamSchema.parse(req.params.id);
-    const result = await resumeService.getResumeById(resumeId, userId);
-
-    if (!result) {
-      throw new AppError(`Resume not found with id: ${resumeId}`, 404);
-    }
-
-    res.status(200).json({
-      success: true,
-      data: result,
-    });
-  } catch (error) {
-    next(error);
-  }
-}
-
-export async function listResumesHandler(
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
-  try {
-    const userId = requireAuthenticatedUserId(req);
-    const results = await resumeService.listResumes(userId);
-
-    res.status(200).json({
-      success: true,
-      data: results,
-    });
-  } catch (error) {
-    next(error);
-  }
-}
-
-export async function deleteResumeHandler(
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
-  try {
-    const userId = requireAuthenticatedUserId(req);
-    const resumeId = uuidParamSchema.parse(req.params.id);
-    const deleted = await resumeService.softDeleteResume(resumeId, userId);
-
-    if (!deleted) {
-      throw new AppError(`Resume not found with id: ${resumeId}`, 404);
-    }
-
-    res.status(200).json({
-      success: true,
-      message: 'Resume successfully deleted',
-    });
-  } catch (error) {
-    next(error);
-  }
-}
+export const ingestResumeHandler = defaultController.ingestResumeHandler;
+export const structureResumeHandler = defaultController.structureResumeHandler;
+export const uploadResumeHandler = defaultController.uploadResumeHandler;
+export const createResumeHandler = defaultController.createResumeHandler;
+export const getResumeByIdHandler = defaultController.getResumeByIdHandler;
+export const listResumesHandler = defaultController.listResumesHandler;
+export const deleteResumeHandler = defaultController.deleteResumeHandler;

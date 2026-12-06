@@ -29,6 +29,7 @@ export interface ValidatedSessionContext {
     expiresAt: Date;
     createdAt: Date;
   };
+  slid: boolean;
 }
 
 export interface SessionLifetimeConfig {
@@ -189,6 +190,7 @@ export class SessionService {
     }
 
     let effectiveExpiresAt = row.expiresAt;
+    let slid = false;
     const remainingMs = row.expiresAt.getTime() - now.getTime();
     const candidateExpiresAtMs = Math.min(now.getTime() + this.idleTtlMs, absoluteExpiresAtMs);
 
@@ -212,6 +214,7 @@ export class SessionService {
       }
 
       effectiveExpiresAt = updated.expiresAt;
+      slid = true;
     }
 
     return {
@@ -226,6 +229,7 @@ export class SessionService {
         expiresAt: effectiveExpiresAt,
         createdAt: row.createdAt,
       },
+      slid,
     };
   }
 
