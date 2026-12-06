@@ -8,6 +8,13 @@
       "when": 1788007668175,
       "tag": "0000_amazing_vulcan",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796582692474,
+      "tag": "0001_v2_core_schema",
+      "breakpoints": true
     }
   ]
 }

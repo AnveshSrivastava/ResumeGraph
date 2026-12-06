@@ -5,10 +5,18 @@ import { resumeStructurer } from '../services/ai/resume.structurer';
 import { resumeIngestionService } from '../services/resume-ingestion.service';
 import {
   createResumeRequestSchema,
-  updateResumeRequestSchema,
   structureResumeRequestSchema,
 } from '../schemas/resume.schema';
 import { AppError } from '../middlewares/errorHandler';
+
+// Temporary placeholder until Phase 2 authentication middleware attaches req.user.id
+function getRequestUserId(req: Request): string {
+  const headerUserId = req.header('x-user-id');
+  if (!headerUserId) {
+    throw new AppError('Authentication required (Phase 2 pending)', 401);
+  }
+  return headerUserId;
+}
 
 export async function ingestResumeHandler(
   req: Request,
@@ -20,7 +28,9 @@ export async function ingestResumeHandler(
       throw new AppError('No resume file provided. Please attach a file under field name "resume"', 400);
     }
 
+    const userId = getRequestUserId(req);
     const ingested = await resumeIngestionService.ingestResume(
+      userId,
       req.file.buffer,
       req.file.originalname,
       req.file.mimetype
@@ -84,10 +94,13 @@ export async function createResumeHandler(
   next: NextFunction
 ): Promise<void> {
   try {
+    const userId = getRequestUserId(req);
     const validated = createResumeRequestSchema.parse(req.body);
     const result = await resumeService.createResume(
+      userId,
       validated.title,
-      validated.data
+      validated.data,
+      validated.initialCommitMessage
     );
 
     res.status(201).json({
@@ -105,8 +118,9 @@ export async function getResumeByIdHandler(
   next: NextFunction
 ): Promise<void> {
   try {
+    const userId = getRequestUserId(req);
     const { id } = req.params;
-    const result = await resumeService.getResumeById(id);
+    const result = await resumeService.getResumeById(id, userId);
 
     if (!result) {
       throw new AppError(`Resume not found with id: ${id}`, 404);
@@ -122,35 +136,17 @@ export async function getResumeByIdHandler(
 }
 
 export async function listResumesHandler(
-  _req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
-  try {
-    const results = await resumeService.listResumes();
-
-    res.status(200).json({
-      success: true,
-      data: results,
-    });
-  } catch (error) {
-    next(error);
-  }
-}
-
-export async function updateResumeHandler(
   req: Request,
   res: Response,
   next: NextFunction
 ): Promise<void> {
   try {
-    const { id } = req.params;
-    const validated = updateResumeRequestSchema.parse(req.body);
-    const result = await resumeService.updateResume(id, validated);
+    const userId = getRequestUserId(req);
+    const results = await resumeService.listResumes(userId);
 
     res.status(200).json({
       success: true,
-      data: result,
+      data: results,
     });
   } catch (error) {
     next(error);
@@ -163,8 +159,9 @@ export async function deleteResumeHandler(
   next: NextFunction
 ): Promise<void> {
   try {
+    const userId = getRequestUserId(req);
     const { id } = req.params;
-    const deleted = await resumeService.deleteResume(id);
+    const deleted = await resumeService.softDeleteResume(id, userId);
 
     if (!deleted) {
       throw new AppError(`Resume not found with id: ${id}`, 404);

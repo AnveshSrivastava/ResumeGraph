@@ -3,7 +3,6 @@ import {
   createResumeHandler,
   getResumeByIdHandler,
   listResumesHandler,
-  updateResumeHandler,
   deleteResumeHandler,
   uploadResumeHandler,
   structureResumeHandler,
@@ -26,7 +25,6 @@ resumeRouter.post('/resumes/structure', structureResumeHandler);
 resumeRouter.post('/resumes', createResumeHandler);
 resumeRouter.get('/resumes', listResumesHandler);
 resumeRouter.get('/resumes/:id', getResumeByIdHandler);
-resumeRouter.put('/resumes/:id', updateResumeHandler);
 resumeRouter.delete('/resumes/:id', deleteResumeHandler);
 
 export { resumeRouter };

@@ -1,8 +1,16 @@
 import { DocumentExtractionService, documentExtractionService } from './extraction/document.service';
 import { ResumeStructurer, resumeStructurer } from './ai/resume.structurer';
 import { ResumeService, resumeService } from './resume.service';
-import { ResumeEntity } from '../types/resume';
+import { ResumeData, ResumeWithGraph } from '../types/resume';
 import { AppError } from '../middlewares/errorHandler';
+
+export interface ParsedResumeDraft {
+  fileName: string;
+  mimeType: string;
+  characterCount: number;
+  suggestedTitle: string;
+  draft: ResumeData;
+}
 
 export class ResumeIngestionService {
   private extractionService: DocumentExtractionService;
@@ -20,22 +28,20 @@ export class ResumeIngestionService {
   }
 
   /**
-   * Ingests a raw resume file (PDF or DOCX), extracts text, structures with AI,
-   * assigns UUIDs, derives a title, and persists the resume atomically to PostgreSQL.
+   * Ephemerally extracts text from PDF/DOCX and structures it into a reviewable ResumeData draft
+   * without persisting to PostgreSQL.
    */
-  async ingestResume(
+  async parseResumeUpload(
     fileBuffer: Buffer,
     originalName: string,
     mimeType: string
-  ): Promise<ResumeEntity> {
-    // 1. Extract text from uploaded document
+  ): Promise<ParsedResumeDraft> {
     const extracted = await this.extractionService.extractDocumentText(
       fileBuffer,
       originalName,
       mimeType
     );
 
-    // 2. Reject empty or meaningless text
     const trimmedText = extracted.text ? extracted.text.trim() : '';
     if (trimmedText.length < 10) {
       throw new AppError(
@@ -44,15 +50,35 @@ export class ResumeIngestionService {
       );
     }
 
-    // 3. Structure with AI, validate, and assign UUIDs
     const structuredResume = await this.structurer.structureResumeText(trimmedText);
-
-    // 4. Derive candidate title
     const candidateName = structuredResume.personalInfo?.fullName?.trim();
-    const title = candidateName ? `${candidateName} Resume` : 'Untitled Resume';
+    const suggestedTitle = candidateName ? `${candidateName} Resume` : 'Untitled Resume';
 
-    // 5. Persist to PostgreSQL (only after all prior steps succeed)
-    return this.resService.persistStructuredResume(title, structuredResume);
+    return {
+      fileName: extracted.fileName,
+      mimeType: extracted.mimeType,
+      characterCount: extracted.characterCount,
+      suggestedTitle,
+      draft: structuredResume,
+    };
+  }
+
+  /**
+   * Legacy helper kept compatible with user-scoped graph creation.
+   */
+  async ingestResume(
+    userId: string,
+    fileBuffer: Buffer,
+    originalName: string,
+    mimeType: string
+  ): Promise<ResumeWithGraph> {
+    const parsed = await this.parseResumeUpload(fileBuffer, originalName, mimeType);
+    return this.resService.persistNewResumeGraph(
+      userId,
+      parsed.suggestedTitle,
+      parsed.draft,
+      'Initial commit from uploaded resume'
+    );
   }
 }
 

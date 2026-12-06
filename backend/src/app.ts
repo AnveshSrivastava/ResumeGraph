@@ -2,6 +2,7 @@ import express, { Express } from 'express';
 import cors from 'cors';
 import { env } from './config/env';
 import { apiRouter } from './routes/index';
+import { healthRouter } from './routes/health.router';
 import { notFoundHandler } from './middlewares/notFoundHandler';
 import { errorHandler } from './middlewares/errorHandler';
 
@@ -22,7 +23,7 @@ export function createApp(): Express {
 
   // API Routes
   app.use('/api', apiRouter);
-  app.use(apiRouter); // Also allow /health directly at root level
+  app.use(healthRouter); // Expose /health directly at root level for infrastructure checks
 
   // 404 handler
   app.use(notFoundHandler);

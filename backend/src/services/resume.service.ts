@@ -1,10 +1,13 @@
-import { eq, desc } from 'drizzle-orm';
+import { eq, and, isNull, desc } from 'drizzle-orm';
 import { db } from '../config/db';
-import { resumes } from '../db/schema';
+import { resumes, branches, commits } from '../db/schema';
 import {
+  BranchEntity,
+  CommitEntity,
   CreateResumeDataInput,
   ResumeData,
-  ResumeEntity,
+  ResumeSummary,
+  ResumeWithGraph,
   UpdateResumeDataInput,
 } from '../types/resume';
 import {
@@ -15,131 +18,253 @@ import {
 import { AppError } from '../middlewares/errorHandler';
 
 export class ResumeService {
-  /**
-   * Persists pre-validated ResumeData to PostgreSQL.
-   */
-  async persistStructuredResume(
-    title: string,
-    data: ResumeData
-  ): Promise<ResumeEntity> {
-    const validatedData = resumeDataSchema.parse(data);
-
-    const [inserted] = await db
-      .insert(resumes)
-      .values({
-        title,
-        schemaVersion: validatedData.schemaVersion,
-        data: validatedData,
-      })
-      .returning();
-
-    return {
-      id: inserted.id,
-      title: inserted.title,
-      schemaVersion: inserted.schemaVersion,
-      data: inserted.data as ResumeData,
-      createdAt: inserted.createdAt,
-      updatedAt: inserted.updatedAt,
-    };
-  }
+  constructor(private readonly database = db) {}
 
   /**
-   * Creates a new resume with backend-generated UUIDs for all entities.
+   * Transactionally creates a resume, its default `main` branch, and its initial root commit.
    */
   async createResume(
+    userId: string,
     title: string,
-    dataInput: CreateResumeDataInput
-  ): Promise<ResumeEntity> {
+    dataInput: CreateResumeDataInput,
+    initialCommitMessage = 'Initial commit'
+  ): Promise<ResumeWithGraph> {
     const fullResumeData = assignResumeDataIds(dataInput);
-    return this.persistStructuredResume(title, fullResumeData);
+    return this.persistNewResumeGraph(userId, title, fullResumeData, initialCommitMessage);
   }
 
   /**
-   * Retrieves a single resume by its UUID.
+   * Transactionally persists a pre-validated ResumeData snapshot as a new resume,
+   * creating the `main` branch and initial root commit atomically.
    */
-  async getResumeById(id: string): Promise<ResumeEntity | null> {
-    const [record] = await db
+  async persistNewResumeGraph(
+    userId: string,
+    title: string,
+    data: ResumeData,
+    initialCommitMessage = 'Initial commit'
+  ): Promise<ResumeWithGraph> {
+    const validatedData = resumeDataSchema.parse(data);
+
+    return this.database.transaction(async (tx) => {
+      const [insertedResume] = await tx
+        .insert(resumes)
+        .values({
+          userId,
+          title,
+        })
+        .returning();
+
+      const [mainBranch] = await tx
+        .insert(branches)
+        .values({
+          resumeId: insertedResume.id,
+          name: 'main',
+          displayName: 'Main',
+          color: '#121212',
+          description: 'Canonical main branch',
+          isDefault: true,
+        })
+        .returning();
+
+      const [rootCommit] = await tx
+        .insert(commits)
+        .values({
+          resumeId: insertedResume.id,
+          branchId: mainBranch.id,
+          message: initialCommitMessage,
+          category: 'initial',
+          schemaVersion: validatedData.schemaVersion,
+          snapshot: validatedData,
+        })
+        .returning();
+
+      const [updatedBranch] = await tx
+        .update(branches)
+        .set({ headCommitId: rootCommit.id, updatedAt: new Date() })
+        .where(eq(branches.id, mainBranch.id))
+        .returning();
+
+      const [updatedResume] = await tx
+        .update(resumes)
+        .set({ defaultBranchId: mainBranch.id, updatedAt: new Date() })
+        .where(eq(resumes.id, insertedResume.id))
+        .returning();
+
+      const resumeSummary: ResumeSummary = {
+        id: updatedResume.id,
+        userId: updatedResume.userId,
+        title: updatedResume.title,
+        defaultBranchId: updatedResume.defaultBranchId,
+        deletedAt: updatedResume.deletedAt,
+        createdAt: updatedResume.createdAt,
+        updatedAt: updatedResume.updatedAt,
+      };
+
+      const activeBranch: BranchEntity = {
+        id: updatedBranch.id,
+        resumeId: updatedBranch.resumeId,
+        name: updatedBranch.name,
+        displayName: updatedBranch.displayName,
+        color: updatedBranch.color,
+        description: updatedBranch.description,
+        headCommitId: updatedBranch.headCommitId,
+        isDefault: updatedBranch.isDefault,
+        createdAt: updatedBranch.createdAt,
+        updatedAt: updatedBranch.updatedAt,
+      };
+
+      const headCommit: CommitEntity = {
+        id: rootCommit.id,
+        resumeId: rootCommit.resumeId,
+        branchId: rootCommit.branchId,
+        parentCommitIds: [],
+        message: rootCommit.message,
+        category: 'initial',
+        schemaVersion: rootCommit.schemaVersion,
+        snapshot: rootCommit.snapshot as ResumeData,
+        createdAt: rootCommit.createdAt,
+      };
+
+      return {
+        resume: resumeSummary,
+        branches: [activeBranch],
+        activeBranch,
+        headCommit,
+      };
+    });
+  }
+
+  /**
+   * Retrieves a user-owned resume along with its branches and default branch head commit.
+   */
+  async getResumeById(resumeId: string, userId: string): Promise<ResumeWithGraph | null> {
+    const [record] = await this.database
       .select()
       .from(resumes)
-      .where(eq(resumes.id, id))
+      .where(and(eq(resumes.id, resumeId), eq(resumes.userId, userId), isNull(resumes.deletedAt)))
       .limit(1);
 
     if (!record) return null;
 
+    const branchRows = await this.database
+      .select()
+      .from(branches)
+      .where(eq(branches.resumeId, record.id));
+
+    const activeBranchRow =
+      branchRows.find((b) => b.id === record.defaultBranchId) ||
+      branchRows.find((b) => b.isDefault) ||
+      branchRows[0];
+
+    if (!activeBranchRow || !activeBranchRow.headCommitId) {
+      throw new AppError('Resume branch state is inconsistent', 500);
+    }
+
+    const [headRow] = await this.database
+      .select()
+      .from(commits)
+      .where(eq(commits.id, activeBranchRow.headCommitId))
+      .limit(1);
+
+    if (!headRow) {
+      throw new AppError('Head commit not found', 500);
+    }
+
     return {
-      id: record.id,
-      title: record.title,
-      schemaVersion: record.schemaVersion,
-      data: record.data as ResumeData,
-      createdAt: record.createdAt,
-      updatedAt: record.updatedAt,
+      resume: {
+        id: record.id,
+        userId: record.userId,
+        title: record.title,
+        defaultBranchId: record.defaultBranchId,
+        deletedAt: record.deletedAt,
+        createdAt: record.createdAt,
+        updatedAt: record.updatedAt,
+      },
+      branches: branchRows.map((b) => ({
+        id: b.id,
+        resumeId: b.resumeId,
+        name: b.name,
+        displayName: b.displayName,
+        color: b.color,
+        description: b.description,
+        headCommitId: b.headCommitId,
+        isDefault: b.isDefault,
+        createdAt: b.createdAt,
+        updatedAt: b.updatedAt,
+      })),
+      activeBranch: {
+        id: activeBranchRow.id,
+        resumeId: activeBranchRow.resumeId,
+        name: activeBranchRow.name,
+        displayName: activeBranchRow.displayName,
+        color: activeBranchRow.color,
+        description: activeBranchRow.description,
+        headCommitId: activeBranchRow.headCommitId,
+        isDefault: activeBranchRow.isDefault,
+        createdAt: activeBranchRow.createdAt,
+        updatedAt: activeBranchRow.updatedAt,
+      },
+      headCommit: {
+        id: headRow.id,
+        resumeId: headRow.resumeId,
+        branchId: headRow.branchId,
+        parentCommitIds: [],
+        message: headRow.message,
+        category: headRow.category as CommitEntity['category'],
+        schemaVersion: headRow.schemaVersion,
+        snapshot: headRow.snapshot as ResumeData,
+        createdAt: headRow.createdAt,
+      },
     };
   }
 
   /**
-   * Lists all resumes sorted by most recently updated.
+   * Lists user-owned non-deleted resumes ordered by most recently updated.
    */
-  async listResumes(): Promise<ResumeEntity[]> {
-    const records = await db
+  async listResumes(userId: string): Promise<ResumeSummary[]> {
+    const records = await this.database
       .select()
       .from(resumes)
+      .where(and(eq(resumes.userId, userId), isNull(resumes.deletedAt)))
       .orderBy(desc(resumes.updatedAt));
 
     return records.map((record) => ({
       id: record.id,
+      userId: record.userId,
       title: record.title,
-      schemaVersion: record.schemaVersion,
-      data: record.data as ResumeData,
+      defaultBranchId: record.defaultBranchId,
+      deletedAt: record.deletedAt,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     }));
   }
 
   /**
-   * Updates an existing resume, preserving entity IDs and creating new UUIDs for new entities.
+   * Updates resume title or normalizes data for an update snapshot (full commit workflow in Phase 4).
    */
-  async updateResume(
-    id: string,
-    update: { title?: string; data?: UpdateResumeDataInput }
-  ): Promise<ResumeEntity> {
-    const existing = await this.getResumeById(id);
-    if (!existing) {
-      throw new AppError(`Resume not found with id: ${id}`, 404);
+  async normalizeUpdateAgainstHead(
+    resumeId: string,
+    userId: string,
+    update: UpdateResumeDataInput
+  ): Promise<ResumeData> {
+    const current = await this.getResumeById(resumeId, userId);
+    if (!current) {
+      throw new AppError(`Resume not found with id: ${resumeId}`, 404);
     }
-
-    const updatedTitle = update.title ?? existing.title;
-    let updatedData = existing.data;
-
-    if (update.data) {
-      const merged = normalizeResumeDataForUpdate(update.data, existing.data);
-      updatedData = resumeDataSchema.parse(merged);
-    }
-
-    const [updated] = await db
-      .update(resumes)
-      .set({
-        title: updatedTitle,
-        data: updatedData,
-        updatedAt: new Date(),
-      })
-      .where(eq(resumes.id, id))
-      .returning();
-
-    return {
-      id: updated.id,
-      title: updated.title,
-      schemaVersion: updated.schemaVersion,
-      data: updated.data as ResumeData,
-      createdAt: updated.createdAt,
-      updatedAt: updated.updatedAt,
-    };
+    const merged = normalizeResumeDataForUpdate(update, current.headCommit.snapshot);
+    return resumeDataSchema.parse(merged);
   }
 
   /**
-   * Deletes a resume by its UUID.
+   * Soft-deletes a user-owned resume.
    */
-  async deleteResume(id: string): Promise<boolean> {
-    const result = await db.delete(resumes).where(eq(resumes.id, id)).returning();
+  async softDeleteResume(resumeId: string, userId: string): Promise<boolean> {
+    const result = await this.database
+      .update(resumes)
+      .set({ deletedAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(resumes.id, resumeId), eq(resumes.userId, userId), isNull(resumes.deletedAt)))
+      .returning();
+
     return result.length > 0;
   }
 }

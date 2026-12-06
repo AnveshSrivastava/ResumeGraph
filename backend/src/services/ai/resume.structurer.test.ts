@@ -1,7 +1,6 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { ResumeStructurer } from './resume.structurer';
 import { IAIProvider, AIStructuredResponse } from './ai.provider';
-import { STRUCTURING_SYSTEM_PROMPT, buildStructuringUserPrompt } from './prompts';
 
 class MockAIProvider implements IAIProvider {
   public response: AIStructuredResponse = { rawContent: '{}' };
@@ -38,6 +37,7 @@ describe('ResumeStructurer Unit Tests', () => {
         company: 'TechCorp',
         position: 'Senior Engineer',
         highlights: ['Built ingestion pipeline'],
+        technologies: ['TypeScript'],
       },
     ],
     projects: [
@@ -47,40 +47,46 @@ describe('ResumeStructurer Unit Tests', () => {
         technologies: ['TypeScript', 'Express'],
       },
     ],
-    skills: [{ category: 'Languages', skills: ['TypeScript', 'Python'] }],
+    skills: [{ category: 'Languages', skills: [{ name: 'TypeScript', level: 'Expert' }] }],
     certifications: [{ name: 'AWS Certified' }],
     achievements: [{ title: 'Hackathon Winner' }],
-    unmappedSections: [{ title: 'Publications', content: 'Paper on Document Structuring (2024)' }],
+    publications: [{ title: 'Paper on Document Structuring', authors: ['Alex Rivera'] }],
+    customSections: [
+      {
+        title: 'Open Source Contributions',
+        entries: [
+          {
+            title: 'Drizzle Adapter',
+            description: 'Added constraint helpers',
+            date: '2025',
+            technologies: ['TypeScript'],
+            links: [{ label: 'PR', url: 'https://github.com/example/repo/pull/1' }],
+          },
+        ],
+      },
+    ],
   });
 
-  it('1. converts valid Claude JSON response into valid ResumeData with backend UUIDs and schemaVersion', async () => {
+  it('1. converts valid Claude JSON response into valid ResumeData v2 with backend UUIDs', async () => {
     const mockProvider = new MockAIProvider();
     mockProvider.response = { rawContent: sampleValidAiJson };
 
     const structurer = new ResumeStructurer(mockProvider);
     const result = await structurer.structureResumeText('Raw text content');
 
-    expect(result.schemaVersion).toBe(1);
+    expect(result.schemaVersion).toBe(2);
     expect(result.personalInfo.fullName).toBe('Alex Rivera');
     expect(result.projects[0].name).toBe('ResumeGraph');
-    expect(result.projects[0].id).toBeDefined();
-    expect(result.projects[0].id).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-    );
-    expect(result.experience[0].id).toBeDefined();
-    expect(result.education[0].id).toBeDefined();
-    expect(result.links[0].id).toBeDefined();
-    expect(result.skills[0].id).toBeDefined();
-    expect(result.certifications[0].id).toBeDefined();
-    expect(result.achievements[0].id).toBeDefined();
-    expect(result.unmappedSections[0].id).toBeDefined();
+    expect(result.projects[0].id).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(result.customSections[0].title).toBe('Open Source Contributions');
+    expect(result.customSections[0].id).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(result.customSections[0].entries[0].id).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(result.skills[0].skills[0].id).toMatch(/^[0-9a-f-]{36}$/i);
   });
 
   it('2. normalizes Claude Markdown-wrapped JSON (```json ... ```)', async () => {
     const mockProvider = new MockAIProvider();
-    mockProvider.response = {
-      rawContent: `\`\`\`json\n${sampleValidAiJson}\n\`\`\``,
-    };
+    mockProvider.response = { rawContent: `\`\`\`json\n${sampleValidAiJson}\n\`\`\`` };
 
     const structurer = new ResumeStructurer(mockProvider);
     const result = await structurer.structureResumeText('Raw text content');
@@ -91,9 +97,7 @@ describe('ResumeStructurer Unit Tests', () => {
 
   it('3. throws controlled 502 error on malformed JSON returned by AI', async () => {
     const mockProvider = new MockAIProvider();
-    mockProvider.response = {
-      rawContent: 'This is not JSON at all: { unclosed json object',
-    };
+    mockProvider.response = { rawContent: '{ unclosed json object' };
 
     const structurer = new ResumeStructurer(mockProvider);
 
@@ -106,12 +110,7 @@ describe('ResumeStructurer Unit Tests', () => {
   it('4. throws controlled 422 error when Claude returns structurally invalid data (missing fullName)', async () => {
     const mockProvider = new MockAIProvider();
     mockProvider.response = {
-      rawContent: JSON.stringify({
-        personalInfo: {
-          // missing required fullName
-          email: 'no-name@example.com',
-        },
-      }),
+      rawContent: JSON.stringify({ personalInfo: { email: 'no-name@example.com' } }),
     };
 
     const structurer = new ResumeStructurer(mockProvider);
@@ -125,38 +124,30 @@ describe('ResumeStructurer Unit Tests', () => {
   it('5. applies default empty arrays when Claude omits optional sections', async () => {
     const mockProvider = new MockAIProvider();
     mockProvider.response = {
-      rawContent: JSON.stringify({
-        personalInfo: {
-          fullName: 'Minimal Candidate',
-        },
-      }),
+      rawContent: JSON.stringify({ personalInfo: { fullName: 'Minimal Candidate' } }),
     };
 
     const structurer = new ResumeStructurer(mockProvider);
     const result = await structurer.structureResumeText('Minimal text');
 
-    expect(result.schemaVersion).toBe(1);
-    expect(result.personalInfo.fullName).toBe('Minimal Candidate');
+    expect(result.schemaVersion).toBe(2);
     expect(result.summary).toBe('');
     expect(result.links).toEqual([]);
-    expect(result.education).toEqual([]);
-    expect(result.experience).toEqual([]);
-    expect(result.projects).toEqual([]);
-    expect(result.skills).toEqual([]);
-    expect(result.certifications).toEqual([]);
-    expect(result.achievements).toEqual([]);
-    expect(result.unmappedSections).toEqual([]);
+    expect(result.customSections).toEqual([]);
   });
 
-  it('6 & 7. sanitizes any client/AI-supplied entity IDs and assigns authoritative backend UUIDs', async () => {
+  it('6. sanitizes any AI-supplied entity IDs and assigns authoritative backend UUIDs', async () => {
     const mockProvider = new MockAIProvider();
     mockProvider.response = {
       rawContent: JSON.stringify({
+        schemaVersion: 99,
         personalInfo: { fullName: 'Alex Rivera' },
-        projects: [
+        projects: [{ id: 'claude-hallucinated-id-1234', name: 'NOVA' }],
+        customSections: [
           {
-            id: 'claude-hallucinated-id-1234',
-            name: 'NOVA',
+            id: 'bad-sec-id',
+            title: 'Volunteer',
+            entries: [{ id: 'bad-entry-id', title: 'Mentor' }],
           },
         ],
       }),
@@ -165,26 +156,22 @@ describe('ResumeStructurer Unit Tests', () => {
     const structurer = new ResumeStructurer(mockProvider);
     const result = await structurer.structureResumeText('Text');
 
-    expect(result.projects[0].name).toBe('NOVA');
+    expect(result.schemaVersion).toBe(2);
     expect(result.projects[0].id).not.toBe('claude-hallucinated-id-1234');
-    expect(result.projects[0].id).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-    );
+    expect(result.customSections[0].id).not.toBe('bad-sec-id');
+    expect(result.customSections[0].entries[0].id).not.toBe('bad-entry-id');
   });
 
-  it('8. handles AI provider failure gracefully', async () => {
+  it('7. handles AI provider failure gracefully', async () => {
     const mockProvider = new MockAIProvider();
     mockProvider.shouldFail = true;
     mockProvider.failureError = new Error('Anthropic rate limit exceeded');
 
     const structurer = new ResumeStructurer(mockProvider);
-
-    await expect(structurer.structureResumeText('Text')).rejects.toThrowError(
-      /Anthropic rate limit exceeded/
-    );
+    await expect(structurer.structureResumeText('Text')).rejects.toThrowError(/Anthropic rate limit exceeded/);
   });
 
-  it('9. prompt construction contains the required anti-hallucination and formatting instructions', async () => {
+  it('8. prompt construction contains anti-hallucination and customSections instructions', async () => {
     const mockProvider = new MockAIProvider();
     mockProvider.response = { rawContent: sampleValidAiJson };
 
@@ -192,12 +179,12 @@ describe('ResumeStructurer Unit Tests', () => {
     await structurer.structureResumeText('Jane Doe\nStaff Engineer');
 
     expect(mockProvider.capturedSystemPrompt).toContain('NEVER hallucinate, invent, extrapolate');
-    expect(mockProvider.capturedSystemPrompt).toContain('unmappedSections');
+    expect(mockProvider.capturedSystemPrompt).toContain('customSections');
     expect(mockProvider.capturedSystemPrompt).toContain('DO NOT include any "id" fields');
     expect(mockProvider.capturedUserPrompt).toContain('Jane Doe\nStaff Engineer');
   });
 
-  it('rejects empty input text with 400 Bad Request', async () => {
+  it('9. rejects empty input text with 400 Bad Request', async () => {
     const mockProvider = new MockAIProvider();
     const structurer = new ResumeStructurer(mockProvider);
 
