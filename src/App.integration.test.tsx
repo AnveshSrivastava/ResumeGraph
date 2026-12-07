@@ -518,4 +518,152 @@ describe('Protected App Integration Workflow', () => {
     await waitFor(() => expect(diffSpy).toHaveBeenCalledTimes(1));
     expect(screen.getByText(/Hierarchical Semantic Diff Engine/i)).toBeInTheDocument();
   });
+
+  it('protects unsaved draft during historical checkout/restore AND migrates draft cleanly on Stale Head Fork Branch from My Base', async () => {
+    const aliceId = 'user-alice';
+    const resumeId = 'res-stale-fork';
+    const mainBranchId = 'branch-main-1';
+    const forkedBranchId = 'branch-fork-1';
+
+    const c1Graph = makeGraph(aliceId, resumeId, mainBranchId, 'Alice Fork', 'C1 base summary');
+    const c2MainGraph: ApiResumeWithGraph = {
+      ...c1Graph,
+      branches: [{ ...c1Graph.activeBranch, headCommitId: 'commit-2222' }],
+      activeBranch: { ...c1Graph.activeBranch, headCommitId: 'commit-2222' },
+      headCommit: {
+        ...c1Graph.headCommit,
+        id: 'commit-2222',
+        parentCommitIds: ['commit-1111'],
+        message: 'Remote main update',
+        category: 'feat',
+        snapshot: { ...c1Graph.headCommit.snapshot, summary: 'Remote C2 summary' },
+      },
+    };
+    const forkedBranchEntity = {
+      id: forkedBranchId,
+      resumeId,
+      name: 'my-rescue-branch',
+      displayName: 'Rescue Branch',
+      color: '#264634',
+      description: 'Forked from C1',
+      headCommitId: 'commit-1111',
+      isDefault: false,
+      createdAt: '2026-12-02T00:00:00.000Z',
+      updatedAt: '2026-12-02T00:00:00.000Z',
+    };
+    const forkedGraph: ApiResumeWithGraph = {
+      ...c1Graph,
+      branches: [c2MainGraph.activeBranch, forkedBranchEntity],
+      activeBranch: forkedBranchEntity,
+    };
+
+    vi.spyOn(authApi, 'me').mockResolvedValueOnce({
+      user: { id: aliceId, email: 'alice@example.com', fullName: 'Alice' },
+      csrfToken: 'csrf-alice',
+      expiresAt: '2026-12-31T00:00:00.000Z',
+    });
+    vi.spyOn(resumeApi, 'listResumes').mockResolvedValueOnce([c1Graph.resume]);
+    vi.spyOn(resumeApi, 'getResume')
+      .mockResolvedValueOnce(c1Graph)
+      .mockResolvedValueOnce(forkedGraph)
+      .mockResolvedValueOnce(c2MainGraph);
+    vi.spyOn(resumeApi, 'getHistory').mockResolvedValue({
+      resume: c1Graph.resume,
+      branches: [c1Graph.activeBranch],
+      rootCommitId: 'commit-1111',
+      commits: [
+        {
+          id: 'commit-1111',
+          resumeId,
+          branchId: mainBranchId,
+          parentCommitIds: [],
+          message: 'Initial commit',
+          category: 'initial',
+          schemaVersion: 2,
+          entityCounts: { experience: 0, projects: 0, skills: 0, education: 0 },
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
+      ],
+    });
+    const getCommitSpy = vi.spyOn(resumeApi, 'getCommit');
+    const restoreSpy = vi.spyOn(resumeApi, 'restoreCommit');
+    vi.spyOn(resumeApi, 'createCommit').mockRejectedValueOnce(
+      new ApiError(409, 'STALE_HEAD', 'Branch head has moved.', {
+        expectedHeadCommitId: 'commit-1111',
+        actualHeadCommitId: 'commit-2222',
+      })
+    );
+    const createBranchSpy = vi
+      .spyOn(resumeApi, 'createBranch')
+      .mockResolvedValueOnce(forkedBranchEntity);
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText(/SYNCED WITH POSTGRESQL/i)).toBeInTheDocument());
+
+    // Edit summary -> creates local draft on main
+    fireEvent.click(screen.getByRole('button', { name: /Summary/i }));
+    fireEvent.change(screen.getByDisplayValue('C1 base summary'), {
+      target: { value: 'Unsaved work on C1' },
+    });
+    await waitFor(() => expect(screen.getByText(/UNSAVED LOCAL DRAFT/i)).toBeInTheDocument());
+
+    // Open History Graph -> Load into Draft -> triggers Unsaved Local Draft Protection confirmation; cancelling keeps edit!
+    fireEvent.click(screen.getByTitle(/Open Version History Graph/i));
+    await waitFor(() => expect(screen.getByText(/Resume Version Control Graph/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Load into Draft/i }));
+    expect(screen.getByText(/Unsaved Local Draft Protection/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Cancel \(Keep Draft\)/i }));
+    expect(getCommitSpy).not.toHaveBeenCalled();
+    expect(restoreSpy).not.toHaveBeenCalled();
+
+    // Close VersionTreeModal via its X button
+    const modalHeaders = screen.getAllByRole('dialog');
+    const closeBtn = modalHeaders[0].querySelector('button');
+    if (closeBtn) fireEvent.click(closeBtn);
+    expect(screen.getByDisplayValue('Unsaved work on C1')).toBeInTheDocument();
+
+    // Try commit -> hits 409 STALE_HEAD -> click "Fork Branch from My Base (commit-1)"
+    fireEvent.click(screen.getByRole('button', { name: /Commit \*/i }));
+    fireEvent.change(screen.getByLabelText(/Commit Message/i), { target: { value: 'My edits' } });
+    fireEvent.click(screen.getByRole('button', { name: /Snapshot & Commit/i }));
+    await waitFor(() => expect(screen.getByText(/Stale Head Detected/i)).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /Fork Branch from My Base/i }));
+    fireEvent.change(screen.getByLabelText(/Branch Slug/i), {
+      target: { value: 'my-rescue-branch' },
+    });
+    fireEvent.change(screen.getByLabelText(/Display Title/i), {
+      target: { value: 'Rescue Branch' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Create & Checkout Branch/i }));
+
+    await waitFor(() =>
+      expect(createBranchSpy).toHaveBeenCalledWith(
+        resumeId,
+        expect.objectContaining({
+          name: 'my-rescue-branch',
+          sourceCommitId: 'commit-1111',
+        })
+      )
+    );
+
+    // Preserved draft migrated cleanly to forkedBranchId & cleared from mainBranchId
+    await waitFor(() => expect(screen.getByDisplayValue('Unsaved work on C1')).toBeInTheDocument());
+    expect(
+      window.localStorage.getItem(buildDraftStorageKey(aliceId, resumeId, forkedBranchId))
+    ).not.toBeNull();
+    expect(
+      window.localStorage.getItem(buildDraftStorageKey(aliceId, resumeId, mainBranchId))
+    ).toBeNull();
+
+    // Switching back to main shows clean Remote C2 summary (no stale duplicate draft)
+    fireEvent.click(screen.getByTitle(/Switch active branch or fork a new branch/i));
+    fireEvent.click(screen.getByText('main'));
+    await waitFor(() => expect(screen.getByDisplayValue('Remote C2 summary')).toBeInTheDocument());
+  });
 });

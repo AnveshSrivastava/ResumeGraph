@@ -140,4 +140,58 @@ describe('DiffService structural & semantic comparison', () => {
       true
     );
   });
+
+  it('ignores visibleSections jsonb key ordering, detects nested custom-section edits & pure reordering, handles clears, and never mutates inputs', () => {
+    const deepFreeze = <T>(obj: T): T => {
+      if (obj && typeof obj === 'object') {
+        Object.freeze(obj);
+        for (const v of Object.values(obj as Record<string, unknown>)) {
+          deepFreeze(v);
+        }
+      }
+      return obj;
+    };
+
+    const base = makeBaselineSnapshot();
+    const target: ResumeData = structuredClone(base);
+
+    // Same visibleSections keys in different insertion order
+    target.visibleSections = Object.keys(base.visibleSections)
+      .reverse()
+      .reduce<Record<string, boolean>>((acc, k) => {
+        acc[k] = base.visibleSections[k];
+        return acc;
+      }, {});
+
+    // Pure reorder of experience only (no field changes -> not reported as remove+add)
+    target.experience = [target.experience[1], target.experience[0]];
+    // Nested custom section entry tech addition + cleared location
+    target.customSections[0].entries[0].technologies.push('Docker');
+    target.personalInfo.location = '';
+
+    deepFreeze(base);
+    deepFreeze(target);
+
+    const result = diffSvc.computeStructuralDiff(base, target);
+
+    // visibleSections key permutation must NOT report a visibility diff
+    expect(result.level3Attributes.some((a) => a.attributeName === 'Section Visibility')).toBe(
+      false
+    );
+    // Experience reordering must NOT report removed or added entities
+    expect(
+      result.level2Entities.filter(
+        (e) => e.sectionKey === 'experience' && (e.status === 'added' || e.status === 'removed')
+      )
+    ).toHaveLength(0);
+    expect(result.level3Attributes.some((a) => a.attributeName === 'Item Ordering')).toBe(true);
+
+    // Cleared location & custom section entry change detected
+    const locAttr = result.level3Attributes.find((a) => a.attributeName === 'Location');
+    expect(locAttr?.oldValue).toBe('San Francisco, CA');
+    expect(locAttr?.newValue).toBe('(Empty)');
+
+    const customModified = result.level2Entities.find((e) => e.sectionKey === 'customSections');
+    expect(customModified?.status).toBe('modified');
+  });
 });

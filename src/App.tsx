@@ -438,21 +438,28 @@ export default function App() {
     setBranchModalError(null);
     setWorkspaceError(null);
     try {
+      const previousBranchId = activeGraph.activeBranch.id;
+      const shouldMigrateStaleDraft = Boolean(staleHeadInfo && draftResume);
       const createdBranch = await resumeApi.createBranch(activeGraph.resume.id, payload);
       const { graph, history } = await fetchResumeWithHistory(
         activeGraph.resume.id,
         user.id,
         createdBranch.id
       );
-      // If user forked from current base while in stale-head recovery, carry their draft onto new branch
-      const preserveDraft =
-        staleHeadInfo && draftResume ? draftResume : undefined;
+      // If user forked from current base while in stale-head recovery, migrate draft onto new branch
+      // and clear the old obsolete draft from previousBranchId so switching back sees the remote HEAD cleanly
+      const preserveDraft = shouldMigrateStaleDraft ? draftResume : undefined;
+      if (shouldMigrateStaleDraft) {
+        clearUnsavedDraft(user.id, activeGraph.resume.id, previousBranchId);
+      }
       applyGraphToWorkspace(graph, user.id, { history, preserveDraft });
       setStaleHeadInfo(null);
       setIsCommitModalOpen(false);
       setIsBranchModalOpen(false);
       setWorkspaceStatusMsg(
-        `Created and checked out branch "${createdBranch.name}" from ${payload.sourceCommitId.slice(0, 8)}.`
+        shouldMigrateStaleDraft
+          ? `Forked branch "${createdBranch.name}" from ${payload.sourceCommitId.slice(0, 8)} and migrated your unsaved draft.`
+          : `Created and checked out branch "${createdBranch.name}" from ${payload.sourceCommitId.slice(0, 8)}.`
       );
     } catch (err) {
       setBranchModalError(
@@ -1105,7 +1112,9 @@ export default function App() {
         versions={versions}
         branches={branches}
         currentBranchId={currentBranch.id}
+        currentBranchName={currentBranch.name}
         currentVersionId={currentVersion.id}
+        hasUncommittedChanges={hasUncommittedChanges}
         isMutating={isMutating}
         onSelectCommit={async (commitId) => {
           await handleEnsureCommitLoaded(commitId);

@@ -339,5 +339,94 @@ describe('Phase 4 Version Control Real PostgreSQL & Optimistic Concurrency Integ
       .get(`/api/resumes/${resumeId}/diff?from=${c1Id}&to=${c2Id}`)
       .set('Cookie', bob.cookie);
     expect(bobDiff.status).toBe(404);
+
+    // 10. Concurrent commits on TWO INDEPENDENT branches both succeed (201), restore stale head -> 409 STALE_HEAD, and same-user cross-resume refs fail (404)
+    const [indepMain, indepAi] = await Promise.all([
+      request(app)
+        .post(`/api/resumes/${resumeId}/branches/${mainBranchId}/commits`)
+        .set('Cookie', alice.cookie)
+        .set(testEnv.CSRF_HEADER_NAME, alice.csrf)
+        .send({
+          expectedHeadCommitId: c2Id,
+          message: 'Concurrent independent main commit',
+          category: 'feat',
+          data: {
+            // Omit MiniKV from projects to prove deletion removes it cleanly from new snapshot
+            projects: [],
+          },
+        }),
+      request(app)
+        .post(`/api/resumes/${resumeId}/branches/${aiBranchId}/commits`)
+        .set('Cookie', alice.cookie)
+        .set(testEnv.CSRF_HEADER_NAME, alice.csrf)
+        .send({
+          expectedHeadCommitId: c4.id,
+          message: 'Concurrent independent ai-infra commit',
+          category: 'refactor',
+          data: { summary: 'Updated on ai-infra concurrently with main' },
+        }),
+    ]);
+    expect(indepMain.status).toBe(201);
+    expect(indepAi.status).toBe(201);
+    expect(indepMain.body.data.commit.snapshot.projects).toHaveLength(0);
+    // C1 snapshot still keeps MiniKV intact
+    const c1AfterDelete = await request(app)
+      .get(`/api/resumes/${resumeId}/commits/${c1Id}`)
+      .set('Cookie', alice.cookie);
+    expect(c1AfterDelete.body.data.snapshot.projects).toHaveLength(1);
+
+    // Restore rejects stale expectedHeadCommitId with exact expected & actual HEADs
+    const staleRestore = await request(app)
+      .post(`/api/resumes/${resumeId}/branches/${aiBranchId}/restore/${c1Id}`)
+      .set('Cookie', alice.cookie)
+      .set(testEnv.CSRF_HEADER_NAME, alice.csrf)
+      .send({ expectedHeadCommitId: c3Id });
+    expect(staleRestore.status).toBe(409);
+    expect(staleRestore.body.error.code).toBe('STALE_HEAD');
+    expect(staleRestore.body.error.details.expectedHeadCommitId).toBe(c3Id);
+    expect(staleRestore.body.error.details.actualHeadCommitId).toBe(indepAi.body.data.commit.id);
+
+    // Same-user cross-resume isolation: create Resume B for Alice
+    const resBCreate = await request(app)
+      .post('/api/resumes')
+      .set('Cookie', alice.cookie)
+      .set(testEnv.CSRF_HEADER_NAME, alice.csrf)
+      .send({
+        title: 'Alice Resume B',
+        data: { personalInfo: { fullName: 'Alice VC' } },
+      });
+    expect(resBCreate.status).toBe(201);
+    const resumeBId = resBCreate.body.data.resume.id as string;
+    const branchBId = resBCreate.body.data.activeBranch.id as string;
+    const commitBId = resBCreate.body.data.headCommit.id as string;
+
+    // Cannot fork Resume B using commit from Resume A
+    expect(
+      (
+        await request(app)
+          .post(`/api/resumes/${resumeBId}/branches`)
+          .set('Cookie', alice.cookie)
+          .set(testEnv.CSRF_HEADER_NAME, alice.csrf)
+          .send({ name: 'cross-ref', displayName: 'Cross', sourceCommitId: c1Id })
+      ).status
+    ).toBe(404);
+
+    // Cannot diff commit from Resume A against commit from Resume B
+    expect(
+      (
+        await request(app)
+          .get(`/api/resumes/${resumeBId}/diff?from=${c1Id}&to=${commitBId}`)
+          .set('Cookie', alice.cookie)
+      ).status
+    ).toBe(404);
+
+    // Cannot load branch from Resume B under Resume A URL
+    expect(
+      (
+        await request(app)
+          .get(`/api/resumes/${resumeId}?branchId=${branchBId}`)
+          .set('Cookie', alice.cookie)
+      ).status
+    ).toBe(404);
   });
 });

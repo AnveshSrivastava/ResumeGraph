@@ -18,7 +18,9 @@ interface VersionTreeModalProps {
   versions: ResumeVersion[];
   branches: ResumeBranch[];
   currentBranchId: string;
+  currentBranchName?: string;
   currentVersionId: string;
+  hasUncommittedChanges?: boolean;
   isMutating?: boolean;
   onSelectCommit?: (commitId: string) => Promise<void> | void;
   onCheckoutToDraft: (commitId: string) => Promise<void> | void;
@@ -33,7 +35,9 @@ export const VersionTreeModal: React.FC<VersionTreeModalProps> = ({
   versions,
   branches,
   currentBranchId,
+  currentBranchName = 'current branch',
   currentVersionId,
+  hasUncommittedChanges = false,
   isMutating = false,
   onSelectCommit,
   onCheckoutToDraft,
@@ -43,10 +47,14 @@ export const VersionTreeModal: React.FC<VersionTreeModalProps> = ({
 }) => {
   const [selectedCommitId, setSelectedCommitId] = React.useState<string>(currentVersionId);
   const [isLoadingDetails, setIsLoadingDetails] = React.useState(false);
+  const [pendingOverwriteAction, setPendingOverwriteAction] = React.useState<
+    'checkout' | 'restore' | null
+  >(null);
 
   React.useEffect(() => {
     if (isOpen) {
       setSelectedCommitId(currentVersionId);
+      setPendingOverwriteAction(null);
     }
   }, [isOpen, currentVersionId]);
 
@@ -348,10 +356,60 @@ export const VersionTreeModal: React.FC<VersionTreeModalProps> = ({
 
               {/* Action Buttons */}
               <div className="space-y-2 pt-3 border-t border-[#121212]/20 font-sans">
+                {pendingOverwriteAction && (
+                  <div
+                    role="alert"
+                    className="bg-[#FFF8E6] border border-[#946B12] p-3 space-y-2 text-xs text-[#121212]"
+                  >
+                    <p className="font-bold text-[#946B12] uppercase text-[10px] tracking-wider">
+                      Unsaved Local Draft Protection
+                    </p>
+                    <p>
+                      You have uncommitted edits on <code>{currentBranchName}</code>.{' '}
+                      {pendingOverwriteAction === 'checkout'
+                        ? `Loading snapshot ${selectedVersion.id.slice(0, 8)} into your editor will replace your current unsaved draft.`
+                        : `Restoring snapshot ${selectedVersion.id.slice(0, 8)} creates a new commit and clears your current unsaved draft.`}
+                    </p>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={isMutating}
+                        onClick={async () => {
+                          const action = pendingOverwriteAction;
+                          setPendingOverwriteAction(null);
+                          if (action === 'checkout') {
+                            await onCheckoutToDraft(selectedVersion.id);
+                          } else {
+                            await onRestoreToCommit(selectedVersion.id);
+                          }
+                          onClose();
+                        }}
+                        className="px-2.5 py-1 bg-[#8B261D] text-[#F4F1EA] text-[10px] font-bold uppercase tracking-wider cursor-pointer"
+                      >
+                        {pendingOverwriteAction === 'checkout'
+                          ? 'Replace Draft & Load Snapshot'
+                          : 'Discard Draft & Restore Commit'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isMutating}
+                        onClick={() => setPendingOverwriteAction(null)}
+                        className="px-2.5 py-1 bg-[#FAF8F5] border border-[#121212] text-[#121212] text-[10px] font-bold uppercase tracking-wider cursor-pointer"
+                      >
+                        Cancel (Keep Draft)
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <button
                   type="button"
                   disabled={isMutating}
                   onClick={async () => {
+                    if (hasUncommittedChanges) {
+                      setPendingOverwriteAction('checkout');
+                      return;
+                    }
                     await onCheckoutToDraft(selectedVersion.id);
                     onClose();
                   }}
@@ -393,6 +451,10 @@ export const VersionTreeModal: React.FC<VersionTreeModalProps> = ({
                   type="button"
                   disabled={isMutating || selectedVersion.id === currentVersionId}
                   onClick={async () => {
+                    if (hasUncommittedChanges) {
+                      setPendingOverwriteAction('restore');
+                      return;
+                    }
                     await onRestoreToCommit(selectedVersion.id);
                     onClose();
                   }}

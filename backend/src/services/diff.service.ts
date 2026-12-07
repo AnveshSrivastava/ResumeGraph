@@ -37,6 +37,29 @@ function arraysEqual(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((v, idx) => v === b[idx]);
 }
 
+function visibleSectionsEqual(
+  a: Record<string, boolean>,
+  b: Record<string, boolean>
+): boolean {
+  const keysA = Object.keys(a).sort();
+  const keysB = Object.keys(b).sort();
+  return (
+    keysA.length === keysB.length &&
+    keysA.every((k, idx) => k === keysB[idx] && a[k] === b[k])
+  );
+}
+
+function formatVisibleSections(v: Record<string, boolean>): string {
+  return JSON.stringify(
+    Object.keys(v)
+      .sort()
+      .reduce<Record<string, boolean>>((acc, key) => {
+        acc[key] = v[key];
+        return acc;
+      }, {})
+  );
+}
+
 function diffScalarFields<T>(
   sectionKey: string,
   entityTitle: string,
@@ -534,8 +557,21 @@ export class DiffService {
           label: 'Entries',
           type: 'list_item_add',
           get: (cs) =>
-            cs.entries.map(
-              (e) => `${e.title}${e.subtitle ? ` — ${e.subtitle}` : ''}${e.description ? `: ${e.description}` : ''}`
+            cs.entries.map((e) =>
+              JSON.stringify({
+                id: e.id,
+                title: e.title,
+                subtitle: e.subtitle ?? '',
+                description: e.description ?? '',
+                date: e.date ?? '',
+                startDate: e.startDate ?? '',
+                endDate: e.endDate ?? '',
+                isCurrent: Boolean(e.isCurrent),
+                location: e.location ?? '',
+                highlights: e.highlights,
+                technologies: e.technologies,
+                links: e.links,
+              })
             ),
         },
       ],
@@ -543,8 +579,7 @@ export class DiffService {
 
     // 12. Section Layout & Visibility
     const orderChanged = !arraysEqual(oldSnapshot.sectionOrder, newSnapshot.sectionOrder);
-    const visChanged =
-      JSON.stringify(oldSnapshot.visibleSections) !== JSON.stringify(newSnapshot.visibleSections);
+    const visChanged = !visibleSectionsEqual(oldSnapshot.visibleSections, newSnapshot.visibleSections);
     if (orderChanged || visChanged) {
       let layoutCount = 0;
       if (orderChanged) {
@@ -566,8 +601,8 @@ export class DiffService {
           sectionKey: 'layout',
           entityTitle: 'Resume Layout',
           attributeName: 'Section Visibility',
-          oldValue: JSON.stringify(oldSnapshot.visibleSections),
-          newValue: JSON.stringify(newSnapshot.visibleSections),
+          oldValue: formatVisibleSections(oldSnapshot.visibleSections),
+          newValue: formatVisibleSections(newSnapshot.visibleSections),
           type: 'text',
         });
       }

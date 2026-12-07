@@ -7,6 +7,18 @@ import {
   DiffLevel4SemanticMeaning,
 } from '../types/resume';
 
+function visibleSectionsEqual(
+  a: Record<string, boolean>,
+  b: Record<string, boolean>
+): boolean {
+  const keysA = Object.keys(a).sort();
+  const keysB = Object.keys(b).sort();
+  return (
+    keysA.length === keysB.length &&
+    keysA.every((k, idx) => k === keysB[idx] && a[k] === b[k])
+  );
+}
+
 /**
  * Computes a local structural & semantic diff between two UI `ResumeData` states
  * (primarily used for live uncommitted working-tree previews in `CommitModal`).
@@ -36,6 +48,11 @@ export function computeSemanticDiff(
     { label: 'Website', oldVal: oldResume.profile.website || '', newVal: newResume.profile.website || '' },
     { label: 'GitHub', oldVal: oldResume.profile.github || '', newVal: newResume.profile.github || '' },
     { label: 'LinkedIn', oldVal: oldResume.profile.linkedin || '', newVal: newResume.profile.linkedin || '' },
+    {
+      label: 'Custom Links',
+      oldVal: JSON.stringify(oldResume.profile.customLinks ?? []),
+      newVal: JSON.stringify(newResume.profile.customLinks ?? []),
+    },
   ];
   const changedProfile = profileFields.filter((f) => f.oldVal !== f.newVal);
   if (changedProfile.length > 0) {
@@ -228,6 +245,9 @@ export function computeSemanticDiff(
           newVal: `${n.startDate} - ${n.current ? 'Present' : n.endDate}`,
         });
       }
+      if ((o.description ?? '') !== (n.description ?? '')) {
+        diffs.push({ attr: 'Description', oldVal: o.description ?? '', newVal: n.description ?? '' });
+      }
       for (const b of n.bullets) {
         if (!o.bullets.includes(b)) {
           diffs.push({ attr: 'Highlight (+)', oldVal: '(None)', newVal: b, type: 'list_item_add' });
@@ -261,11 +281,18 @@ export function computeSemanticDiff(
       const diffs: { attr: string; oldVal: string; newVal: string; type?: DiffLevel3Attribute['type'] }[] = [];
       if (o.name !== n.name) diffs.push({ attr: 'Name', oldVal: o.name, newVal: n.name });
       if (o.tagline !== n.tagline) diffs.push({ attr: 'Tagline', oldVal: o.tagline, newVal: n.tagline });
+      if ((o.role ?? '') !== (n.role ?? '')) diffs.push({ attr: 'Role', oldVal: o.role ?? '', newVal: n.role ?? '' });
+      if ((o.url ?? '') !== (n.url ?? '')) diffs.push({ attr: 'URL', oldVal: o.url ?? '', newVal: n.url ?? '' });
+      if ((o.githubUrl ?? '') !== (n.githubUrl ?? '')) diffs.push({ attr: 'GitHub URL', oldVal: o.githubUrl ?? '', newVal: n.githubUrl ?? '' });
+      if ((o.description ?? '') !== (n.description ?? '')) diffs.push({ attr: 'Description', oldVal: o.description ?? '', newVal: n.description ?? '' });
       if (JSON.stringify(o.bullets) !== JSON.stringify(n.bullets)) {
         diffs.push({ attr: 'Highlights', oldVal: o.bullets.join(' | '), newVal: n.bullets.join(' | ') });
       }
       if (JSON.stringify(o.techStack) !== JSON.stringify(n.techStack)) {
         diffs.push({ attr: 'Tech Stack', oldVal: o.techStack.join(', '), newVal: n.techStack.join(', '), type: 'tech_stack' });
+      }
+      if (JSON.stringify(o.metrics ?? []) !== JSON.stringify(n.metrics ?? [])) {
+        diffs.push({ attr: 'Metrics', oldVal: (o.metrics ?? []).join(' | '), newVal: (n.metrics ?? []).join(' | ') });
       }
       return diffs;
     }
@@ -353,10 +380,35 @@ export function computeSemanticDiff(
     }
   );
 
-  // 7. Layout / Section Ordering & Visibility
+  // 7. Custom Sections & Layout / Section Ordering & Visibility
+  diffCollection(
+    'customSections',
+    'Custom Sections',
+    oldResume.customSections ?? [],
+    newResume.customSections ?? [],
+    (cs) => cs.title || 'Custom Section',
+    (o, n) => {
+      const diffs: { attr: string; oldVal: string; newVal: string }[] = [];
+      if (o.title !== n.title) diffs.push({ attr: 'Section Title', oldVal: o.title, newVal: n.title });
+      if (JSON.stringify(o.entries) !== JSON.stringify(n.entries)) {
+        diffs.push({
+          attr: 'Entries',
+          oldVal: o.entries.map((e) => e.title).join(', '),
+          newVal: n.entries.map((e) => e.title).join(', '),
+        });
+      }
+      return diffs;
+    }
+  );
+
+  const expOrderOld = oldResume.experience.filter((e) => newResume.experience.some((n) => n.id === e.id)).map((e) => e.id);
+  const expOrderNew = newResume.experience.filter((e) => oldResume.experience.some((o) => o.id === e.id)).map((e) => e.id);
+  const expReordered = expOrderOld.length > 1 && JSON.stringify(expOrderOld) !== JSON.stringify(expOrderNew);
+
   if (
+    expReordered ||
     JSON.stringify(oldResume.sectionOrder) !== JSON.stringify(newResume.sectionOrder) ||
-    JSON.stringify(oldResume.visibleSections) !== JSON.stringify(newResume.visibleSections)
+    !visibleSectionsEqual(oldResume.visibleSections, newResume.visibleSections)
   ) {
     totalModifications++;
     level1.push({
@@ -364,7 +416,7 @@ export function computeSemanticDiff(
       sectionName: 'Section Layout',
       status: 'modified',
       changeCount: 1,
-      summary: 'Updated section order or visibility',
+      summary: 'Updated section ordering or visibility',
     });
     level2.push({
       sectionKey: 'layout',

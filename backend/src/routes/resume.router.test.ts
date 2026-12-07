@@ -198,4 +198,79 @@ describe('Resume API Endpoints', () => {
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
   });
+
+  it('enforces auth, CSRF, pre-DB UUID validation, and immutability across all Phase 4 version-control routes', async () => {
+    const branchId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const commitId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+    // Unauthenticated rejected
+    expect((await request(app).get(`/api/resumes/${resumeId}/history`)).status).toBe(401);
+    expect((await request(app).post(`/api/resumes/${resumeId}/branches`).send({})).status).toBe(401);
+
+    mockValidSession();
+    const histSpy = vi.spyOn(resumeService, 'getResumeHistory');
+    const branchSpy = vi.spyOn(resumeService, 'createBranch');
+    const commitSpy = vi.spyOn(resumeService, 'createCommit');
+    const restoreSpy = vi.spyOn(resumeService, 'restoreCommit');
+    const diffSpy = vi.spyOn(resumeService, 'diffCommits');
+
+    // Missing CSRF on unsafe endpoints rejected (403) before reaching service
+    const noCsrfCommit = await request(app)
+      .post(`/api/resumes/${resumeId}/branches/${branchId}/commits`)
+      .set('Cookie', sessionCookie)
+      .send({});
+    expect(noCsrfCommit.status).toBe(403);
+    expect(commitSpy).not.toHaveBeenCalled();
+
+    // Malformed UUID params rejected (400 VALIDATION_ERROR) before DB/service queries
+    const badHist = await request(app).get('/api/resumes/bad-uuid/history').set('Cookie', sessionCookie);
+    expect(badHist.status).toBe(400);
+    expect(histSpy).not.toHaveBeenCalled();
+
+    const badCommitParam = await request(app)
+      .get(`/api/resumes/${resumeId}/commits/not-a-uuid`)
+      .set('Cookie', sessionCookie);
+    expect(badCommitParam.status).toBe(400);
+
+    const badDiffQuery = await request(app)
+      .get(`/api/resumes/${resumeId}/diff?from=bad&to=${commitId}`)
+      .set('Cookie', sessionCookie);
+    expect(badDiffQuery.status).toBe(400);
+    expect(diffSpy).not.toHaveBeenCalled();
+
+    const badBranchSlug = await request(app)
+      .post(`/api/resumes/${resumeId}/branches`)
+      .set('Cookie', sessionCookie)
+      .set(env.CSRF_HEADER_NAME, csrfToken)
+      .send({
+        name: 'INVALID SLUG!',
+        displayName: 'Invalid',
+        sourceCommitId: commitId,
+      });
+    expect(badBranchSlug.status).toBe(400);
+    expect(branchSpy).not.toHaveBeenCalled();
+
+    const badRestoreBody = await request(app)
+      .post(`/api/resumes/${resumeId}/branches/${branchId}/restore/${commitId}`)
+      .set('Cookie', sessionCookie)
+      .set(env.CSRF_HEADER_NAME, csrfToken)
+      .send({});
+    expect(badRestoreBody.status).toBe(400);
+    expect(restoreSpy).not.toHaveBeenCalled();
+
+    // No endpoint permits mutating existing commit snapshots
+    const patchAttempt = await request(app)
+      .patch(`/api/resumes/${resumeId}/commits/${commitId}`)
+      .set('Cookie', sessionCookie)
+      .set(env.CSRF_HEADER_NAME, csrfToken)
+      .send({ message: 'Tamper' });
+    expect(patchAttempt.status).toBe(404);
+
+    const putAttempt = await request(app)
+      .put(`/api/resumes/${resumeId}/commits/${commitId}`)
+      .set('Cookie', sessionCookie)
+      .set(env.CSRF_HEADER_NAME, csrfToken)
+      .send({ snapshot: {} });
+    expect(putAttempt.status).toBe(404);
+  });
 });
