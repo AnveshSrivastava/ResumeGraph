@@ -265,6 +265,34 @@ describe('MergeService — Maximal LCA, 3-Way Semantics, Ordering & Canonical Va
       const sNew = newExp('aaaaaaaa-0000-4000-8000-000000000001', 'SourceAdded');
       const tNew = newExp('aaaaaaaa-0000-4000-8000-000000000002', 'TargetAdded');
 
+      // Case 1: Source-only additions
+      const sOnly = structuredClone(base);
+      sOnly.experience = [sNew, e1, e2, e3];
+      const sOnlyRes = mergeSvc.computeAndMaterialize(base, sOnly, base, [], {
+        requireCompleteResolutions: true,
+      });
+      expect(sOnlyRes.conflicts).toHaveLength(0);
+      expect(sOnlyRes.mergedSnapshot.experience.map((e) => e.id)).toEqual([
+        sNew.id,
+        e1.id,
+        e2.id,
+        e3.id,
+      ]);
+
+      // Case 2: Target-only additions
+      const tOnly = structuredClone(base);
+      tOnly.experience = [e1, e2, e3, tNew];
+      const tOnlyRes = mergeSvc.computeAndMaterialize(base, base, tOnly, [], {
+        requireCompleteResolutions: true,
+      });
+      expect(tOnlyRes.conflicts).toHaveLength(0);
+      expect(tOnlyRes.mergedSnapshot.experience.map((e) => e.id)).toEqual([
+        e1.id,
+        e2.id,
+        e3.id,
+        tNew.id,
+      ]);
+
       // Disjoint brackets: Source adds after E1, Target adds after E2
       const sDisjoint = structuredClone(base);
       sDisjoint.experience = [e1, sNew, e2, e3];
@@ -283,7 +311,7 @@ describe('MergeService — Maximal LCA, 3-Way Semantics, Ordering & Canonical Va
         e3.id,
       ]);
 
-      // Concurrent additions at exact same bracket (after E1, before E2)
+      // Case 3: Concurrent additions at exact same bracket (after E1, before E2) -> ordering_conflict
       const tSameSlot = structuredClone(base);
       tSameSlot.experience = [e1, tNew, e2, e3];
       const conflictRes = mergeSvc.computeAndMaterialize(base, sDisjoint, tSameSlot, []);
@@ -468,6 +496,117 @@ describe('MergeService — Maximal LCA, 3-Way Semantics, Ordering & Canonical Va
           { requireCompleteResolutions: true }
         )
       ).toThrowError(/Invalid custom entity resolution/i);
+
+      // Duplicate conflictId rejection
+      expect(() =>
+        mergeSvc.computeAndMaterialize(base, source, target, [
+          { conflictId: 'personalInfo:fullName', choice: 'target' },
+          { conflictId: 'personalInfo:fullName', choice: 'source' },
+        ])
+      ).toThrowError(/Duplicate resolution/i);
+
+      // Stale conflictId rejection (conflict resolved earlier no longer exists between these snapshots)
+      expect(() =>
+        mergeSvc.computeAndMaterialize(
+          base,
+          source,
+          target,
+          [
+            { conflictId: 'personalInfo:fullName', choice: 'target' },
+            { conflictId: 'summary:text', choice: 'source' },
+          ],
+          { requireCompleteResolutions: true }
+        )
+      ).toThrowError(/Unknown or stale/i);
+
+      // Invalid custom ordering permutations (missing ID, duplicate ID, unknown ID)
+      const [e1, e2, e3] = base.experience;
+      const ordS = structuredClone(base);
+      const ordT = structuredClone(base);
+      const addA = { id: 'dddddddd-0000-4000-8000-000000000001', company: 'A', position: 'Eng', isCurrent: false, highlights: [], technologies: [] };
+      const addB = { id: 'dddddddd-0000-4000-8000-000000000002', company: 'B', position: 'Eng', isCurrent: false, highlights: [], technologies: [] };
+      ordS.experience = [e1, addA, e2, e3];
+      ordT.experience = [e1, addB, e2, e3];
+
+      // Missing ID
+      expect(() =>
+        mergeSvc.computeAndMaterialize(
+          base,
+          ordS,
+          ordT,
+          [{ conflictId: 'order:experience', choice: 'custom', customValue: [e1.id, addA.id, e2.id, e3.id] }],
+          { requireCompleteResolutions: true }
+        )
+      ).toThrowError(/exact permutation/i);
+
+      // Duplicate ID
+      expect(() =>
+        mergeSvc.computeAndMaterialize(
+          base,
+          ordS,
+          ordT,
+          [{ conflictId: 'order:experience', choice: 'custom', customValue: [e1.id, addA.id, addA.id, e2.id, e3.id] }],
+          { requireCompleteResolutions: true }
+        )
+      ).toThrowError(/exact permutation/i);
+
+      // Unknown ID
+      expect(() =>
+        mergeSvc.computeAndMaterialize(
+          base,
+          ordS,
+          ordT,
+          [{ conflictId: 'order:experience', choice: 'custom', customValue: [e1.id, addA.id, 'unknown-id', e2.id, e3.id] }],
+          { requireCompleteResolutions: true }
+        )
+      ).toThrowError(/exact permutation/i);
+    });
+
+    it('covers every canonical ResumeData section and preserves all surviving top-level and nested UUIDs', () => {
+      const base = makeBaseline();
+      const source = structuredClone(base);
+      const target = structuredClone(base);
+
+      // Disjoint edits across ALL canonical ResumeData sections:
+      source.links[0].label = 'GitHub Source';
+      target.links.push({ id: 'eeeeeeee-0000-4000-8000-000000000001', label: 'Blog', url: 'https://alice.dev' });
+      source.projects[0].tagline = 'High-throughput Raft KV';
+      target.projects[0].technologies = ['Go', 'Rust'];
+      source.certifications[0].credentialId = 'CKA-777';
+      target.achievements[0].issuer = 'USENIX ATC';
+      source.publications[0].url = 'https://usenix.org/atc/raft';
+      source.sectionOrder = ['experience', ...base.sectionOrder.filter((s) => s !== 'experience')];
+      target.visibleSections.links = false;
+
+      const merged = mergeSvc.computeAndMaterialize(base, source, target, [], {
+        requireCompleteResolutions: true,
+      });
+      expect(merged.conflicts).toHaveLength(0);
+
+      // Assert every canonical section merged cleanly AND surviving/nested UUIDs remained identical!
+      expect(merged.mergedSnapshot.links.map((l) => l.id)).toContain(base.links[0].id);
+      expect(merged.mergedSnapshot.links[0].label).toBe('GitHub Source');
+      expect(merged.mergedSnapshot.links).toHaveLength(2);
+      expect(merged.mergedSnapshot.projects[0].id).toBe(base.projects[0].id);
+      expect(merged.mergedSnapshot.projects[0].tagline).toBe('High-throughput Raft KV');
+      expect(merged.mergedSnapshot.projects[0].technologies).toEqual(['Go', 'Rust']);
+      expect(merged.mergedSnapshot.skillCategories[0].id).toBe(base.skillCategories[0].id);
+      expect(merged.mergedSnapshot.skillCategories[0].skills.map((s) => s.id)).toEqual(
+        base.skillCategories[0].skills.map((s) => s.id)
+      );
+      expect(merged.mergedSnapshot.certifications[0].id).toBe(base.certifications[0].id);
+      expect(merged.mergedSnapshot.certifications[0].credentialId).toBe('CKA-777');
+      expect(merged.mergedSnapshot.achievements[0].id).toBe(base.achievements[0].id);
+      expect(merged.mergedSnapshot.achievements[0].issuer).toBe('USENIX ATC');
+      expect(merged.mergedSnapshot.publications[0].id).toBe(base.publications[0].id);
+      expect(merged.mergedSnapshot.publications[0].url).toBe('https://usenix.org/atc/raft');
+      expect(merged.mergedSnapshot.customSections[0].id).toBe(base.customSections[0].id);
+      expect(merged.mergedSnapshot.customSections[0].entries[0].id).toBe(base.customSections[0].entries[0].id);
+      expect(merged.mergedSnapshot.customSections[0].entries[0].links[0].id).toBe(
+        base.customSections[0].entries[0].links[0].id
+      );
+      expect(merged.mergedSnapshot.sectionOrder[0]).toBe('experience');
+      expect(merged.mergedSnapshot.visibleSections.links).toBe(false);
     });
 
     it('derives identical deterministic UUIDs across draft-recovery preview and execution', () => {

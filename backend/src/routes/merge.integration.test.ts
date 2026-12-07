@@ -619,5 +619,88 @@ describe('Phase 5 Real PostgreSQL Three-Way Merge, Criss-Cross LCA, Concurrency 
     expect((ambPrev.body.error.details.maximalCommonAncestorIds as string[]).sort()).toEqual(
       [c1.id, c2.id].sort()
     );
+
+    // Atomic rollback test: fail mid-transaction on INVALID_CUSTOM_RESOLUTION inside executeMerge & commitDraftRecovery
+    const bRollA = (
+      await request(app)
+        .post(`/api/resumes/${resumeId}/branches`)
+        .set('Cookie', alice.cookie)
+        .set(testEnv.CSRF_HEADER_NAME, alice.csrf)
+        .send({ name: 'roll-a', displayName: 'Roll A', sourceCommitId: c0Id })
+    ).body.data.id as string;
+    const bRollB = (
+      await request(app)
+        .post(`/api/resumes/${resumeId}/branches`)
+        .set('Cookie', alice.cookie)
+        .set(testEnv.CSRF_HEADER_NAME, alice.csrf)
+        .send({ name: 'roll-b', displayName: 'Roll B', sourceCommitId: c0Id })
+    ).body.data.id as string;
+
+    const rA = (
+      await request(app)
+        .post(`/api/resumes/${resumeId}/branches/${bRollA}/commits`)
+        .set('Cookie', alice.cookie)
+        .set(testEnv.CSRF_HEADER_NAME, alice.csrf)
+        .send({
+          expectedHeadCommitId: c0Id,
+          message: 'rA summary',
+          category: 'feat',
+          data: { personalInfo: { fullName: 'Roll A Name' } },
+        })
+    ).body.data.commit.id as string;
+    const rB = (
+      await request(app)
+        .post(`/api/resumes/${resumeId}/branches/${bRollB}/commits`)
+        .set('Cookie', alice.cookie)
+        .set(testEnv.CSRF_HEADER_NAME, alice.csrf)
+        .send({
+          expectedHeadCommitId: c0Id,
+          message: 'rB summary',
+          category: 'feat',
+          data: { personalInfo: { fullName: 'Roll B Name' } },
+        })
+    ).body.data.commit.id as string;
+
+    const commitsBeforeRollback = await db.select().from(commits).where(eq(commits.resumeId, resumeId));
+    const [branchBeforeRollback] = await db.select().from(branches).where(eq(branches.id, bRollA));
+
+    // Invalid whitespace-only required scalar resolution -> must roll back cleanly (0 commits added, head unchanged)
+    const rollbackMergeRes = await request(app)
+      .post(`/api/resumes/${resumeId}/merge`)
+      .set('Cookie', alice.cookie)
+      .set(testEnv.CSRF_HEADER_NAME, alice.csrf)
+      .send({
+        sourceBranchId: bRollB,
+        targetBranchId: bRollA,
+        expectedSourceHeadCommitId: rB,
+        expectedTargetHeadCommitId: rA,
+        resolutions: [
+          { conflictId: 'personalInfo:fullName', choice: 'custom', customValue: '   ' },
+        ],
+      });
+    expect(rollbackMergeRes.status).toBe(400);
+    expect(rollbackMergeRes.body.error.code).toBe('INVALID_CUSTOM_RESOLUTION');
+
+    const rollbackRecoveryRes = await request(app)
+      .post(`/api/resumes/${resumeId}/branches/${bRollA}/draft-recovery/commit`)
+      .set('Cookie', alice.cookie)
+      .set(testEnv.CSRF_HEADER_NAME, alice.csrf)
+      .send({
+        baseCommitId: c0Id,
+        expectedTargetHeadCommitId: rA,
+        draftData: { personalInfo: { fullName: 'Draft Override Name' } },
+        message: 'Failed recovery',
+        category: 'fix',
+        resolutions: [
+          { conflictId: 'personalInfo:fullName', choice: 'custom', customValue: '   ' },
+        ],
+      });
+    expect(rollbackRecoveryRes.status).toBe(400);
+    expect(rollbackRecoveryRes.body.error.code).toBe('INVALID_CUSTOM_RESOLUTION');
+
+    const commitsAfterRollback = await db.select().from(commits).where(eq(commits.resumeId, resumeId));
+    const [branchAfterRollback] = await db.select().from(branches).where(eq(branches.id, bRollA));
+    expect(commitsAfterRollback).toHaveLength(commitsBeforeRollback.length);
+    expect(branchAfterRollback.headCommitId).toBe(branchBeforeRollback.headCommitId);
   });
 });

@@ -97,6 +97,7 @@ export default function App() {
   const [draftResume, setDraftResume] = useState<ResumeData | null>(null);
   const [draftBaseCommitId, setDraftBaseCommitId] = useState<string | null>(null);
   const [draftBaseSnapshot, setDraftBaseSnapshot] = useState<ApiResumeData | null>(null);
+  const [hasUnknownDraftBase, setHasUnknownDraftBase] = useState(false);
 
   const [isLoadingWorkspace, setIsLoadingWorkspace] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
@@ -138,6 +139,7 @@ export default function App() {
         preserveDraft?: ResumeData | null;
         preserveDraftBaseCommitId?: string | null;
         preserveDraftBaseSnapshot?: ApiResumeData | null;
+        preserveUnknownDraftBase?: boolean;
         keepView?: boolean;
       } = {}
     ) => {
@@ -149,12 +151,18 @@ export default function App() {
         ? null
         : loadUnsavedDraft(currentUserId, graph.resume.id, branchIdForDraft);
       const cachedDraft = options.preserveDraft ?? cachedRecord?.resumeData ?? null;
-      const nextDraftBaseCommitId =
-        options.preserveDraftBaseCommitId ?? cachedRecord?.baseCommitId ?? graph.headCommit.id;
-      const nextDraftBaseSnapshot =
-        options.preserveDraftBaseSnapshot ??
-        cachedRecord?.baseSnapshot ??
-        graph.headCommit.snapshot;
+      const unknownLegacyBase = options.preserveDraft
+        ? Boolean(options.preserveUnknownDraftBase)
+        : Boolean(cachedRecord && !cachedRecord.baseCommitId);
+
+      const nextDraftBaseCommitId = unknownLegacyBase
+        ? null
+        : (options.preserveDraftBaseCommitId ?? cachedRecord?.baseCommitId ?? graph.headCommit.id);
+      const nextDraftBaseSnapshot = unknownLegacyBase
+        ? null
+        : (options.preserveDraftBaseSnapshot ??
+            cachedRecord?.baseSnapshot ??
+            graph.headCommit.snapshot);
 
       setLoadedCommitSnapshots((prev) => {
         const nextSnapshots = {
@@ -182,6 +190,7 @@ export default function App() {
       setBranches(mapped.branches);
       setSavedSnapshot(graph.headCommit.snapshot);
       setSavedResumeData(mapped.resumeData);
+      setHasUnknownDraftBase(unknownLegacyBase);
       setDraftBaseCommitId(nextDraftBaseCommitId);
       setDraftBaseSnapshot(nextDraftBaseSnapshot);
       setDraftResume(
@@ -306,6 +315,7 @@ export default function App() {
 
   const isDraftBaseOutdated = Boolean(
     hasUncommittedChanges &&
+      !hasUnknownDraftBase &&
       activeGraph &&
       draftBaseCommitId &&
       draftBaseCommitId !== activeGraph.headCommit.id
@@ -313,22 +323,38 @@ export default function App() {
 
   // Persist ONLY unsaved edits into user- + resume- + defaultBranchId-scoped localStorage,
   // always preserving the original draft baseCommitId/baseSnapshot (`T_old`) so merges or reloads
-  // never overwrite merged changes or drop draft ancestry.
+  // never overwrite merged changes or drop draft ancestry. Legacy drafts without baseCommitId
+  // must NEVER have the current HEAD stamped as their historical base.
   useEffect(() => {
     if (authStatus !== 'authenticated' || !user || !activeGraph || !draftResume || !savedResumeData) {
       return;
     }
     const branchIdForDraft = getDraftBranchId(activeGraph);
     if (JSON.stringify(draftResume) !== JSON.stringify(savedResumeData)) {
-      saveUnsavedDraft(user.id, activeGraph.resume.id, branchIdForDraft, draftResume, {
-        baseCommitId: draftBaseCommitId ?? activeGraph.headCommit.id,
-        baseSnapshot: draftBaseSnapshot ?? activeGraph.headCommit.snapshot,
-        preserveExistingBase: true,
-      });
+      if (hasUnknownDraftBase) {
+        saveUnsavedDraft(user.id, activeGraph.resume.id, branchIdForDraft, draftResume, {
+          preserveExistingBase: true,
+        });
+      } else {
+        saveUnsavedDraft(user.id, activeGraph.resume.id, branchIdForDraft, draftResume, {
+          baseCommitId: draftBaseCommitId ?? activeGraph.headCommit.id,
+          baseSnapshot: draftBaseSnapshot ?? activeGraph.headCommit.snapshot,
+          preserveExistingBase: true,
+        });
+      }
     } else {
       clearUnsavedDraft(user.id, activeGraph.resume.id, branchIdForDraft);
     }
-  }, [authStatus, user, activeGraph, draftResume, savedResumeData, draftBaseCommitId, draftBaseSnapshot]);
+  }, [
+    authStatus,
+    user,
+    activeGraph,
+    draftResume,
+    savedResumeData,
+    draftBaseCommitId,
+    draftBaseSnapshot,
+    hasUnknownDraftBase,
+  ]);
 
   const handleSelectResume = async (resumeId: string) => {
     if (!user) return;
@@ -370,6 +396,12 @@ export default function App() {
   };
 
   const openCommitModal = () => {
+    if (hasUnknownDraftBase) {
+      setWorkspaceError(
+        'Legacy local draft has no recorded base commit. Fork to isolate, Save as New Resume, or Discard Draft instead of overwriting the current branch HEAD.'
+      );
+      return;
+    }
     if (isDraftBaseOutdated) {
       setIsDraftRecoveryModalOpen(true);
       return;
@@ -573,14 +605,20 @@ export default function App() {
         activeGraph.activeBranch.id === payload.targetBranchId &&
         Boolean(hasUncommittedChanges && draftResume);
 
-      // Ensure active dirty draft retains its original baseCommitId (`T_old`) before executing merge
+      // Ensure active dirty draft retains its original baseCommitId (`T_old`) or unknown legacy status before merge
       if (hadActiveBranchTargetDraft && draftResume) {
-        saveUnsavedDraft(user.id, activeGraph.resume.id, payload.targetBranchId, draftResume, {
-          baseCommitId: existingTargetDraft?.baseCommitId ?? draftBaseCommitId ?? activeGraph.headCommit.id,
-          baseSnapshot:
-            existingTargetDraft?.baseSnapshot ?? draftBaseSnapshot ?? activeGraph.headCommit.snapshot,
-          preserveExistingBase: true,
-        });
+        if (hasUnknownDraftBase || (existingTargetDraft && !existingTargetDraft.baseCommitId)) {
+          saveUnsavedDraft(user.id, activeGraph.resume.id, payload.targetBranchId, draftResume, {
+            preserveExistingBase: true,
+          });
+        } else {
+          saveUnsavedDraft(user.id, activeGraph.resume.id, payload.targetBranchId, draftResume, {
+            baseCommitId: existingTargetDraft?.baseCommitId ?? draftBaseCommitId ?? activeGraph.headCommit.id,
+            baseSnapshot:
+              existingTargetDraft?.baseSnapshot ?? draftBaseSnapshot ?? activeGraph.headCommit.snapshot,
+            preserveExistingBase: true,
+          });
+        }
       }
 
       await resumeApi.executeMerge(activeGraph.resume.id, payload);
@@ -598,19 +636,23 @@ export default function App() {
       const preservedDraft = postMergeTargetDraft?.resumeData ?? (hadActiveBranchTargetDraft ? draftResume : undefined);
       const preservedBaseId = postMergeTargetDraft?.baseCommitId ?? (hadActiveBranchTargetDraft ? draftBaseCommitId : undefined);
       const preservedBaseSnap = postMergeTargetDraft?.baseSnapshot ?? (hadActiveBranchTargetDraft ? draftBaseSnapshot : undefined);
+      const preservedUnknownBase = Boolean(preservedDraft && !preservedBaseId);
 
       applyGraphToWorkspace(graph, user.id, {
         history,
         preserveDraft: preservedDraft ?? undefined,
         preserveDraftBaseCommitId: preservedBaseId ?? undefined,
         preserveDraftBaseSnapshot: preservedBaseSnap ?? undefined,
+        preserveUnknownDraftBase: preservedUnknownBase,
         keepView: true,
       });
       setIsMergeModalOpen(false);
       setWorkspaceStatusMsg(
-        preservedDraft
-          ? `Merged branch into "${graph.activeBranch.name}" (HEAD ${graph.headCommit.id.slice(0, 8)}). Your unsaved local draft based on ${(preservedBaseId ?? '').slice(0, 8)} was preserved — use 3-Way Recovery or Fork.`
-          : `Merged branch into "${graph.activeBranch.name}" at commit ${graph.headCommit.id.slice(0, 8)}.`
+        preservedUnknownBase
+          ? `Merged branch into "${graph.activeBranch.name}" (HEAD ${graph.headCommit.id.slice(0, 8)}). Your legacy draft without recorded base was preserved safely.`
+          : preservedDraft
+            ? `Merged branch into "${graph.activeBranch.name}" (HEAD ${graph.headCommit.id.slice(0, 8)}). Your unsaved local draft based on ${(preservedBaseId ?? '').slice(0, 8)} was preserved — use 3-Way Recovery or Fork.`
+            : `Merged branch into "${graph.activeBranch.name}" at commit ${graph.headCommit.id.slice(0, 8)}.`
       );
     } finally {
       setIsMutating(false);
@@ -631,6 +673,7 @@ export default function App() {
         preserveDraft: hasUncommittedChanges ? draftResume : undefined,
         preserveDraftBaseCommitId: hasUncommittedChanges ? draftBaseCommitId : undefined,
         preserveDraftBaseSnapshot: hasUncommittedChanges ? draftBaseSnapshot : undefined,
+        preserveUnknownDraftBase: hasUnknownDraftBase,
         keepView: true,
       });
     } finally {
@@ -920,6 +963,7 @@ export default function App() {
   const handleDiscardDraft = () => {
     if (!user || !activeGraph || !savedResumeData) return;
     clearUnsavedDraft(user.id, activeGraph.resume.id, getDraftBranchId(activeGraph));
+    setHasUnknownDraftBase(false);
     setDraftBaseCommitId(activeGraph.headCommit.id);
     setDraftBaseSnapshot(activeGraph.headCommit.snapshot);
     setDraftResume(JSON.parse(JSON.stringify(savedResumeData)) as ResumeData);
@@ -1160,7 +1204,12 @@ export default function App() {
           <span className="font-mono text-[10px] px-1.5 py-0.5 border border-[#121212]/30 bg-[#F4F1EA] text-[#121212]">
             {currentBranch.name}@{currentVersion.id.slice(0, 8)}
           </span>
-          {isDraftBaseOutdated ? (
+          {hasUnknownDraftBase ? (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#FEF2F2] border border-[#991B1B] text-[#991B1B] font-mono text-[10px] font-bold">
+              <AlertCircle className="w-3 h-3" />
+              UNSAVED LOCAL DRAFT (UNKNOWN BASE — {currentBranch.name})
+            </span>
+          ) : isDraftBaseOutdated ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#FEF2F2] border border-[#991B1B] text-[#991B1B] font-mono text-[10px] font-bold">
               <GitMerge className="w-3 h-3" />
               OUTDATED DRAFT BASE ({draftBaseCommitId?.slice(0, 8)} → HEAD {currentVersion.id.slice(0, 8)})
@@ -1179,7 +1228,28 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2">
-          {isDraftBaseOutdated ? (
+          {hasUnknownDraftBase ? (
+            <>
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={openSaveAsNewModal}
+                className="flex items-center gap-1 px-2.5 py-1 bg-[#264634] hover:bg-[#1b3225] text-[#F4F1EA] border border-[#121212] text-[10px] font-sans font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3 h-3" />
+                <span>Create New Resume from Draft</span>
+              </button>
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={handleDiscardDraft}
+                className="flex items-center gap-1 px-2.5 py-1 bg-[#FAF8F5] hover:bg-[#EAE6DC] border border-[#121212] text-[10px] font-sans font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Discard Draft</span>
+              </button>
+            </>
+          ) : isDraftBaseOutdated ? (
             <>
               <button
                 type="button"
@@ -1406,7 +1476,9 @@ export default function App() {
         branches={branches}
         currentBranch={currentBranch}
         targetBranchDraftBaseCommitId={
-          hasUncommittedChanges ? (draftBaseCommitId ?? currentVersion.id) : undefined
+          hasUncommittedChanges && !hasUnknownDraftBase
+            ? (draftBaseCommitId ?? currentVersion.id)
+            : undefined
         }
         onLoadPreview={handleLoadMergePreview}
         onExecuteMerge={handleExecuteMerge}

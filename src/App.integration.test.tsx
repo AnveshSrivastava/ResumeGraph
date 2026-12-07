@@ -1106,4 +1106,257 @@ describe('Protected App Integration Workflow', () => {
       window.localStorage.getItem(buildDraftStorageKey(aliceId, resumeId, mainBranchId))
     ).toBeNull();
   });
+
+  it('never silently stamps latest HEAD as historical base on legacy Phase 4 CachedDraftRecord lacking baseCommitId/baseSnapshot', async () => {
+    const aliceId = 'user-alice-legacy';
+    const resumeId = 'res-legacy-draft';
+    const mainBranchId = 'branch-main-legacy';
+    const latestCommitId = 'commit-latest-8888';
+
+    const latestGraph = makeGraph(aliceId, resumeId, mainBranchId, 'Legacy User', 'Server HEAD v8');
+    latestGraph.branches[0].headCommitId = latestCommitId;
+    latestGraph.activeBranch.headCommitId = latestCommitId;
+    latestGraph.headCommit.id = latestCommitId;
+
+    // Seed Phase 4 legacy localStorage record (NO baseCommitId, NO baseSnapshot)
+    const key = buildDraftStorageKey(aliceId, resumeId, mainBranchId);
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({
+        savedAt: '2026-12-01T10:00:00.000Z',
+        resumeData: {
+          ...MASTER_RESUME_DATA,
+          summary: { text: 'Legacy Phase 4 draft text' },
+        },
+      })
+    );
+
+    vi.spyOn(authApi, 'me').mockResolvedValue({
+      user: { id: aliceId, email: 'alice@legacy.dev', fullName: 'Alice Legacy' },
+      csrfToken: 'csrf-legacy',
+      expiresAt: '2026-12-31T00:00:00.000Z',
+    });
+    vi.spyOn(resumeApi, 'listResumes').mockResolvedValue([latestGraph.resume]);
+    vi.spyOn(resumeApi, 'getResume').mockResolvedValueOnce(latestGraph);
+    vi.spyOn(resumeApi, 'getHistory').mockResolvedValue({
+      resume: latestGraph.resume,
+      branches: latestGraph.branches,
+      rootCommitId: latestCommitId,
+      commits: [],
+    });
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText(/UNSAVED LOCAL DRAFT \(UNKNOWN BASE/i)).toBeInTheDocument()
+    );
+
+    // Edit legacy draft further -> localStorage must STILL retain NO baseCommitId / baseSnapshot
+    fireEvent.click(screen.getByRole('button', { name: /Summary/i }));
+    fireEvent.change(screen.getByDisplayValue('Legacy Phase 4 draft text'), {
+      target: { value: 'Edited legacy draft without fabricated base' },
+    });
+
+    await waitFor(() => {
+      const stored = JSON.parse(window.localStorage.getItem(key) ?? '{}');
+      expect(stored.resumeData?.summary?.text).toBe('Edited legacy draft without fabricated base');
+      expect(stored.baseCommitId).toBeUndefined();
+      expect(stored.baseSnapshot).toBeUndefined();
+    });
+
+    // Attempting normal Commit must refuse to silently overwrite remote HEAD
+    fireEvent.click(screen.getByRole('button', { name: /Commit \*/i }));
+    expect(
+      screen.getByText(/Legacy local draft has no recorded base commit/i)
+    ).toBeInTheDocument();
+  });
+
+  it('supports resolution-dependent modify_delete -> KEEP -> ordering_conflict in DraftRecoveryModal and requires explicit reconfirmation after 409 STALE_HEAD', async () => {
+    const aliceId = 'user-alice-dep-rec';
+    const resumeId = 'res-dep-rec';
+    const mainBranchId = 'branch-main-dep';
+    const tOldId = 'commit-told-1000';
+    const cMergeId1 = 'commit-merge-2000';
+    const cMergeId2 = 'commit-merge-3000';
+    const cRecId = 'commit-rec-4000';
+
+    const gMerge1 = makeGraph(aliceId, resumeId, mainBranchId, 'Dep Rec', 'Summary 1');
+    gMerge1.branches[0].headCommitId = cMergeId1;
+    gMerge1.activeBranch.headCommitId = cMergeId1;
+    gMerge1.headCommit.id = cMergeId1;
+
+    const gMerge2: ApiResumeWithGraph = {
+      ...gMerge1,
+      branches: [{ ...gMerge1.branches[0], headCommitId: cMergeId2 }],
+      activeBranch: { ...gMerge1.activeBranch, headCommitId: cMergeId2 },
+      headCommit: { ...gMerge1.headCommit, id: cMergeId2 },
+    };
+    const gRec: ApiResumeWithGraph = {
+      ...gMerge2,
+      branches: [{ ...gMerge2.branches[0], headCommitId: cRecId }],
+      activeBranch: { ...gMerge2.activeBranch, headCommitId: cRecId },
+      headCommit: { ...gMerge2.headCommit, id: cRecId, summary: 'Final' } as unknown as typeof gMerge2.headCommit,
+    };
+
+    const tOldSnap = { ...gMerge1.headCommit.snapshot, summary: 'Old base' };
+    saveUnsavedDraft(
+      aliceId,
+      resumeId,
+      mainBranchId,
+      { ...MASTER_RESUME_DATA, summary: { text: 'Draft diff summary' } },
+      { baseCommitId: tOldId, baseSnapshot: tOldSnap, preserveExistingBase: false }
+    );
+
+    vi.spyOn(authApi, 'me').mockResolvedValue({
+      user: { id: aliceId, email: 'alice@dep.dev', fullName: 'Alice' },
+      csrfToken: 'csrf-dep',
+      expiresAt: '2026-12-31T00:00:00.000Z',
+    });
+    vi.spyOn(resumeApi, 'listResumes').mockResolvedValue([gMerge1.resume]);
+    vi.spyOn(resumeApi, 'getResume')
+      .mockResolvedValueOnce(gMerge1)
+      .mockResolvedValueOnce(gMerge2)
+      .mockResolvedValueOnce(gRec);
+    vi.spyOn(resumeApi, 'getHistory').mockResolvedValue({
+      resume: gMerge1.resume,
+      branches: gMerge1.branches,
+      rootCommitId: tOldId,
+      commits: [],
+    });
+
+    const baseCommitSummary = {
+      id: tOldId,
+      resumeId,
+      branchId: mainBranchId,
+      parentCommitIds: [],
+      message: 'T_old',
+      category: 'initial' as const,
+      schemaVersion: 2,
+      entityCounts: { experience: 0, projects: 0, skills: 0, education: 0 },
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+
+    const mdConflict = {
+      id: 'md:experience:exp-2',
+      sectionKey: 'experience',
+      entityId: 'exp-2',
+      fieldPath: 'experience',
+      title: 'BetaCorp (Engineer)',
+      type: 'modify_delete_conflict' as const,
+      valueKind: 'entity_object' as const,
+      description: 'Draft deleted BetaCorp while merged HEAD modified it.',
+      baseValue: { id: 'exp-2', company: 'BetaCorp', position: 'Eng', isCurrent: false, highlights: [], technologies: [] },
+      sourceValue: null,
+      targetValue: { id: 'exp-2', company: 'BetaCorp', position: 'Senior Eng', isCurrent: false, highlights: [], technologies: [] },
+    };
+    const orderConflict = {
+      id: 'order:experience',
+      sectionKey: 'experience',
+      entityId: 'experience',
+      fieldPath: 'experience.order',
+      title: 'Experience Ordering Conflict',
+      type: 'ordering_conflict' as const,
+      valueKind: 'ordered_id_array' as const,
+      allowedIds: ['exp-1', 'exp-2', 'exp-draft-add'],
+      description: 'Keeping BetaCorp leaves ambiguous ordering with draft addition.',
+      baseValue: ['exp-1', 'exp-2'],
+      sourceValue: ['exp-1', 'exp-draft-add', 'exp-2'],
+      targetValue: ['exp-1', 'exp-2', 'exp-draft-add'],
+    };
+
+    const drPreviewSpy = vi
+      .spyOn(resumeApi, 'previewDraftRecovery')
+      .mockResolvedValueOnce({
+        status: 'conflicts',
+        baseCommit: baseCommitSummary,
+        targetBranch: gMerge1.activeBranch,
+        targetHeadCommitId: cMergeId1,
+        autoMergedEntities: [],
+        conflicts: [mdConflict],
+      })
+      .mockResolvedValueOnce({
+        status: 'conflicts',
+        baseCommit: baseCommitSummary,
+        targetBranch: gMerge1.activeBranch,
+        targetHeadCommitId: cMergeId1,
+        autoMergedEntities: [],
+        conflicts: [mdConflict, orderConflict],
+      })
+      .mockResolvedValueOnce({
+        status: 'conflicts',
+        baseCommit: baseCommitSummary,
+        targetBranch: gMerge2.activeBranch,
+        targetHeadCommitId: cMergeId2,
+        autoMergedEntities: [],
+        conflicts: [
+          {
+            ...mdConflict,
+            description: 'Updated target BetaCorp (Lead Eng) on new HEAD!',
+            targetValue: { id: 'exp-2', company: 'BetaCorp', position: 'Lead Eng', isCurrent: false, highlights: [], technologies: [] },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        status: 'conflicts',
+        baseCommit: baseCommitSummary,
+        targetBranch: gMerge2.activeBranch,
+        targetHeadCommitId: cMergeId2,
+        autoMergedEntities: [],
+        conflicts: [mdConflict, orderConflict],
+      });
+
+    const drCommitSpy = vi
+      .spyOn(resumeApi, 'commitDraftRecovery')
+      .mockRejectedValueOnce(new ApiError(409, 'STALE_HEAD', 'Target branch moved again.'))
+      .mockResolvedValueOnce({
+        commit: gRec.headCommit,
+        branch: gRec.activeBranch,
+      });
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText(/OUTDATED DRAFT BASE/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Reconcile & Commit \(3-Way\)/i }));
+    await waitFor(() => expect(screen.getByText(/Draft vs Merged HEAD Conflicts \(1\)/i)).toBeInTheDocument());
+
+    // Selecting target (KEEP) triggers partialRePreview -> surfaces order:experience!
+    fireEvent.click(screen.getByRole('button', { name: /Keep Merged HEAD/i }));
+    await waitFor(() => expect(drPreviewSpy).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByText(/Draft vs Merged HEAD Conflicts \(2\)/i)).toBeInTheDocument());
+    expect(screen.getByText(/Experience Ordering Conflict/i)).toBeInTheDocument();
+
+    // Commit button stays disabled until new ordering_conflict is ALSO resolved
+    const submitBtn = screen.getByRole('button', { name: /Commit Reconciled Draft/i });
+    expect(submitBtn).toBeDisabled();
+
+    // Pick ordering choice -> submit -> hits 409 STALE_HEAD
+    const draftChoiceButtons = screen.getAllByRole('button', { name: /Use My Preserved Draft/i });
+    fireEvent.click(draftChoiceButtons[1]);
+    expect(submitBtn).not.toBeDisabled();
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => expect(screen.getByText(/Branch HEAD Moved During Recovery/i)).toBeInTheDocument());
+
+    // Reload New HEAD -> clears prior choices, requiring explicit reconfirmation!
+    fireEvent.click(screen.getByRole('button', { name: /Reload New HEAD & Recompute/i }));
+    await waitFor(() => expect(screen.getByText(/Updated target BetaCorp \(Lead Eng\)/i)).toBeInTheDocument());
+    expect(screen.getByText(/Action Required/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Commit Reconciled Draft/i })).toBeDisabled();
+
+    // Reconfirm md:experience KEEP -> surfaces ordering -> resolve ordering -> commits cleanly!
+    fireEvent.click(screen.getByRole('button', { name: /Keep Merged HEAD/i }));
+    await waitFor(() => expect(screen.getByText(/Experience Ordering Conflict/i)).toBeInTheDocument());
+    fireEvent.click(screen.getAllByRole('button', { name: /Use My Preserved Draft/i })[1]);
+    fireEvent.click(screen.getByRole('button', { name: /Commit Reconciled Draft/i }));
+
+    await waitFor(() => expect(drCommitSpy).toHaveBeenCalledTimes(2));
+  });
 });

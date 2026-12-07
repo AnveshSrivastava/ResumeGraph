@@ -20,6 +20,7 @@ import { ApiError } from '../services/apiClient';
 import {
   buildValidatedResolutionsPayload,
   formatConflictValue,
+  parseCustomResolutionInput,
   serializeInitialCustomInput,
 } from '../utils/mergeEngine';
 
@@ -152,6 +153,30 @@ export const SemanticMergeModal: React.FC<SemanticMergeModalProps> = ({
 
   if (!isOpen) return null;
 
+  const buildPartialResolutions = (
+    nextChoices: Record<string, 'source' | 'target' | 'custom'>,
+    nextCustomInputs: Record<string, string>
+  ): ApiMergeResolution[] => {
+    if (!preview) return [];
+    const partial: ApiMergeResolution[] = [];
+    for (const c of preview.conflicts) {
+      const ch = nextChoices[c.id];
+      if (!ch) continue;
+      if (ch === 'custom') {
+        const parsed = parseCustomResolutionInput(
+          c,
+          nextCustomInputs[c.id] ?? serializeInitialCustomInput(c)
+        );
+        if (parsed.ok) {
+          partial.push({ conflictId: c.id, choice: 'custom', customValue: parsed.value });
+        }
+      } else {
+        partial.push({ conflictId: c.id, choice: ch });
+      }
+    }
+    return partial;
+  };
+
   const handleSelectChoice = (
     conflict: ApiMergeConflictDescriptor,
     choice: 'source' | 'target' | 'custom'
@@ -159,19 +184,21 @@ export const SemanticMergeModal: React.FC<SemanticMergeModalProps> = ({
     const nextChoices = { ...choices, [conflict.id]: choice };
     setChoices(nextChoices);
 
+    let nextCustom = customInputs;
     if (choice === 'custom' && customInputs[conflict.id] === undefined) {
-      setCustomInputs((prev) => ({
-        ...prev,
+      nextCustom = {
+        ...customInputs,
         [conflict.id]: serializeInitialCustomInput(conflict),
-      }));
+      };
+      setCustomInputs(nextCustom);
     }
 
     // Recompute advisory preview when a modify_delete_conflict changes so conditional ordering conflicts surface live
-    if (conflict.type === 'modify_delete_conflict' && preview && choice !== 'custom') {
-      const partial: ApiMergeResolution[] = preview.conflicts
-        .filter((c) => nextChoices[c.id] && nextChoices[c.id] !== 'custom')
-        .map((c) => ({ conflictId: c.id, choice: nextChoices[c.id] }));
-      void fetchPreview(sourceBranchId, targetBranchId, partial);
+    if (conflict.type === 'modify_delete_conflict' && preview) {
+      const partial = buildPartialResolutions(nextChoices, nextCustom);
+      if (choice !== 'custom' || partial.some((p) => p.conflictId === conflict.id)) {
+        void fetchPreview(sourceBranchId, targetBranchId, partial);
+      }
     }
   };
 
@@ -206,6 +233,12 @@ export const SemanticMergeModal: React.FC<SemanticMergeModalProps> = ({
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.code === 'STALE_HEAD') {
         setStaleHeadDetails((err.details ?? {}) as typeof staleHeadDetails);
+      } else if (
+        err instanceof ApiError &&
+        err.status === 400 &&
+        err.code === 'UNRESOLVED_MERGE_CONFLICTS'
+      ) {
+        await fetchPreview(sourceBranchId, targetBranchId, built.resolutions);
       }
       setErrorMsg(err instanceof Error ? err.message : 'Failed to execute 3-way merge.');
     } finally {
@@ -529,7 +562,7 @@ export const SemanticMergeModal: React.FC<SemanticMergeModalProps> = ({
                       </button>
 
                       {selected === 'custom' && (
-                        <div>
+                        <div className="space-y-2">
                           <label
                             htmlFor={`custom-${conflict.id}`}
                             className="text-[9px] font-mono uppercase text-[#121212]/70 block mb-1"
@@ -548,6 +581,23 @@ export const SemanticMergeModal: React.FC<SemanticMergeModalProps> = ({
                             }
                             className="w-full bg-[#FAF8F5] border border-[#121212] p-2 font-mono text-xs text-[#121212] focus:outline-none"
                           />
+                          {conflict.type === 'modify_delete_conflict' && (
+                            <button
+                              type="button"
+                              disabled={isLoadingPreview || isSubmitting}
+                              onClick={() =>
+                                void fetchPreview(
+                                  sourceBranchId,
+                                  targetBranchId,
+                                  buildPartialResolutions(choices, customInputs)
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#F4F1EA] hover:bg-[#EAE6DC] border border-[#121212] text-[10px] font-mono font-bold uppercase cursor-pointer"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>Recompute Dependent Conflicts</span>
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

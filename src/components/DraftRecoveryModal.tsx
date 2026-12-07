@@ -17,6 +17,7 @@ import { ApiError } from '../services/apiClient';
 import {
   buildValidatedResolutionsPayload,
   formatConflictValue,
+  parseCustomResolutionInput,
   serializeInitialCustomInput,
 } from '../utils/mergeEngine';
 
@@ -104,23 +105,49 @@ export const DraftRecoveryModal: React.FC<DraftRecoveryModalProps> = ({
 
   if (!isOpen) return null;
 
+  const buildPartialResolutions = (
+    nextChoices: Record<string, 'source' | 'target' | 'custom'>,
+    nextCustomInputs: Record<string, string>
+  ): ApiMergeResolution[] => {
+    if (!preview) return [];
+    const partial: ApiMergeResolution[] = [];
+    for (const c of preview.conflicts) {
+      const ch = nextChoices[c.id];
+      if (!ch) continue;
+      if (ch === 'custom') {
+        const parsed = parseCustomResolutionInput(
+          c,
+          nextCustomInputs[c.id] ?? serializeInitialCustomInput(c)
+        );
+        if (parsed.ok) {
+          partial.push({ conflictId: c.id, choice: 'custom', customValue: parsed.value });
+        }
+      } else {
+        partial.push({ conflictId: c.id, choice: ch });
+      }
+    }
+    return partial;
+  };
+
   const handleSelectChoice = (
     conflict: ApiMergeConflictDescriptor,
     choice: 'source' | 'target' | 'custom'
   ) => {
     const next = { ...choices, [conflict.id]: choice };
     setChoices(next);
+    let nextCustom = customInputs;
     if (choice === 'custom' && customInputs[conflict.id] === undefined) {
-      setCustomInputs((prev) => ({
-        ...prev,
+      nextCustom = {
+        ...customInputs,
         [conflict.id]: serializeInitialCustomInput(conflict),
-      }));
+      };
+      setCustomInputs(nextCustom);
     }
-    if (conflict.type === 'modify_delete_conflict' && preview && choice !== 'custom') {
-      const partial: ApiMergeResolution[] = preview.conflicts
-        .filter((c) => next[c.id] && next[c.id] !== 'custom')
-        .map((c) => ({ conflictId: c.id, choice: next[c.id] }));
-      void fetchPreview(partial);
+    if (conflict.type === 'modify_delete_conflict' && preview) {
+      const partial = buildPartialResolutions(next, nextCustom);
+      if (choice !== 'custom' || partial.some((p) => p.conflictId === conflict.id)) {
+        void fetchPreview(partial);
+      }
     }
   };
 
@@ -149,6 +176,13 @@ export const DraftRecoveryModal: React.FC<DraftRecoveryModalProps> = ({
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.code === 'STALE_HEAD') {
         setStaleHead(true);
+      } else if (
+        err instanceof ApiError &&
+        err.status === 400 &&
+        err.code === 'UNRESOLVED_MERGE_CONFLICTS'
+      ) {
+        // Surface newly introduced resolution-dependent conflicts (e.g. ordering_conflict after custom KEEP)
+        await fetchPreview(built.resolutions);
       }
       setErrorMsg(err instanceof Error ? err.message : 'Failed to commit recovered draft.');
     } finally {
@@ -205,6 +239,7 @@ export const DraftRecoveryModal: React.FC<DraftRecoveryModalProps> = ({
                 <button
                   type="button"
                   onClick={async () => {
+                    setChoices({});
                     await onRefreshTargetHead();
                     await fetchPreview();
                   }}
@@ -263,11 +298,20 @@ export const DraftRecoveryModal: React.FC<DraftRecoveryModalProps> = ({
                     className="bg-[#FAF8F5] border border-[#121212] p-4 space-y-3 shadow-[2px_2px_0px_0px_#121212]"
                   >
                     <div className="flex items-center justify-between border-b border-[#121212]/20 pb-1.5">
-                      <span className="font-serif-display font-bold italic text-sm">{c.title}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[9px] font-mono uppercase bg-[#121212] text-[#F4F1EA] px-1.5 py-0.5 font-bold">
+                          {c.type}
+                        </span>
+                        <span className="font-serif-display font-bold italic text-sm">{c.title}</span>
+                      </div>
                       <span className="font-mono text-[10px]">
                         {selected ? `Resolved (${selected})` : 'Action Required'}
                       </span>
                     </div>
+
+                    <p className="text-xs text-[#121212] font-editorial-body italic">
+                      {c.description}
+                    </p>
 
                     <div className="text-[11px] bg-[#F4F1EA] p-2 border border-[#121212]/30 font-mono">
                       Base ({baseCommitId.slice(0, 8)}): {formatConflictValue(c.baseValue)}
@@ -324,14 +368,30 @@ export const DraftRecoveryModal: React.FC<DraftRecoveryModalProps> = ({
                       </button>
 
                       {selected === 'custom' && (
-                        <textarea
-                          rows={3}
-                          value={customInputs[c.id] ?? ''}
-                          onChange={(e) =>
-                            setCustomInputs((prev) => ({ ...prev, [c.id]: e.target.value }))
-                          }
-                          className="w-full mt-2 bg-[#FAF8F5] border border-[#121212] p-2 font-mono text-xs"
-                        />
+                        <div className="mt-2 space-y-2">
+                          <textarea
+                            rows={3}
+                            aria-label={`Custom Value (${c.valueKind})`}
+                            value={customInputs[c.id] ?? ''}
+                            onChange={(e) =>
+                              setCustomInputs((prev) => ({ ...prev, [c.id]: e.target.value }))
+                            }
+                            className="w-full bg-[#FAF8F5] border border-[#121212] p-2 font-mono text-xs"
+                          />
+                          {c.type === 'modify_delete_conflict' && (
+                            <button
+                              type="button"
+                              disabled={isLoading || isSubmitting}
+                              onClick={() =>
+                                void fetchPreview(buildPartialResolutions(choices, customInputs))
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#F4F1EA] hover:bg-[#EAE6DC] border border-[#121212] text-[10px] font-mono font-bold uppercase cursor-pointer"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>Recompute Dependent Conflicts</span>
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>
