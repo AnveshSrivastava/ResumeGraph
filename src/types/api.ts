@@ -1,0 +1,323 @@
+export type ApiCoreSectionKey =
+  | 'summary'
+  | 'links'
+  | 'experience'
+  | 'education'
+  | 'projects'
+  | 'skills'
+  | 'certifications'
+  | 'achievements'
+  | 'publications';
+
+export const API_CORE_SECTION_KEYS: readonly ApiCoreSectionKey[] = [
+  'summary',
+  'links',
+  'experience',
+  'education',
+  'projects',
+  'skills',
+  'certifications',
+  'achievements',
+  'publications',
+] as const;
+
+export type ApiSkillLevel = 'Expert' | 'Proficient' | 'Familiar';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  fullName: string;
+  createdAt?: string;
+}
+
+export interface RegisterRequest {
+  email: string;
+  fullName: string;
+  password: string;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface AuthSessionData {
+  user: AuthUser;
+  csrfToken: string;
+  expiresAt: string;
+}
+
+export interface LogoutAllData {
+  revokedCount: number;
+}
+
+export interface ApiErrorEnvelope {
+  success: false;
+  error: {
+    code: string;
+    message: string;
+    details?: unknown;
+  };
+}
+
+export interface ApiSuccessEnvelope<T> {
+  success: true;
+  data: T;
+  message?: string;
+}
+
+export interface ApiPersonalInfo {
+  fullName: string;
+  headline?: string;
+  email?: string;
+  phone?: string;
+  location?: string;
+}
+
+export interface ApiLinkItem {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export interface ApiExperienceItem {
+  id: string;
+  company: string;
+  position: string;
+  location?: string;
+  startDate?: string;
+  endDate?: string;
+  isCurrent: boolean;
+  description?: string;
+  highlights: string[];
+  technologies: string[];
+}
+
+export interface ApiEducationItem {
+  id: string;
+  institution: string;
+  degree?: string;
+  fieldOfStudy?: string;
+  location?: string;
+  startDate?: string;
+  endDate?: string;
+  isCurrent: boolean;
+  grade?: string;
+  description?: string;
+  honors: string[];
+  coursework: string[];
+}
+
+export interface ApiProjectItem {
+  id: string;
+  name: string;
+  tagline?: string;
+  role?: string;
+  url?: string;
+  githubUrl?: string;
+  startDate?: string;
+  endDate?: string;
+  isCurrent: boolean;
+  description?: string;
+  highlights: string[];
+  technologies: string[];
+  metrics: string[];
+}
+
+export interface ApiSkillItem {
+  id: string;
+  name: string;
+  level?: ApiSkillLevel;
+}
+
+export interface ApiSkillCategory {
+  id: string;
+  category: string;
+  skills: ApiSkillItem[];
+}
+
+export interface ApiCertificationItem {
+  id: string;
+  name: string;
+  issuer?: string;
+  issueDate?: string;
+  expiryDate?: string;
+  url?: string;
+  credentialId?: string;
+}
+
+export interface ApiAchievementItem {
+  id: string;
+  title: string;
+  issuer?: string;
+  date?: string;
+  description?: string;
+  metric?: string;
+}
+
+export interface ApiPublicationItem {
+  id: string;
+  title: string;
+  publisher?: string;
+  date?: string;
+  url?: string;
+  authors: string[];
+}
+
+export interface ApiCustomEntryItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  description?: string;
+  date?: string;
+  startDate?: string;
+  endDate?: string;
+  isCurrent?: boolean;
+  location?: string;
+  highlights: string[];
+  technologies: string[];
+  links: ApiLinkItem[];
+}
+
+export interface ApiCustomSection {
+  id: string;
+  title: string;
+  entries: ApiCustomEntryItem[];
+}
+
+export interface ApiResumeData {
+  schemaVersion: 2;
+  personalInfo: ApiPersonalInfo;
+  summary: string;
+  links: ApiLinkItem[];
+  experience: ApiExperienceItem[];
+  education: ApiEducationItem[];
+  projects: ApiProjectItem[];
+  skillCategories: ApiSkillCategory[];
+  certifications: ApiCertificationItem[];
+  achievements: ApiAchievementItem[];
+  publications: ApiPublicationItem[];
+  customSections: ApiCustomSection[];
+  sectionOrder: string[];
+  visibleSections: Record<string, boolean>;
+}
+
+export type ApiCreateLinkInput = Omit<ApiLinkItem, 'id'>;
+export type ApiCreateExperienceInput = Omit<
+  ApiExperienceItem,
+  'id' | 'isCurrent' | 'highlights' | 'technologies'
+> & {
+  isCurrent?: boolean;
+  highlights?: string[];
+  technologies?: string[];
+};
+export type ApiCreateEducationInput = Omit<
+  ApiEducationItem,
+  'id' | 'isCurrent' | 'honors' | 'coursework'
+> & {
+  isCurrent?: boolean;
+  honors?: string[];
+  coursework?: string[];
+};
+export type ApiCreateProjectInput = Omit<
+  ApiProjectItem,
+  'id' | 'isCurrent' | 'highlights' | 'technologies' | 'metrics'
+> & {
+  isCurrent?: boolean;
+  highlights?: string[];
+  technologies?: string[];
+  metrics?: string[];
+};
+export type ApiCreateSkillItemInput = Omit<ApiSkillItem, 'id'>;
+export type ApiCreateSkillCategoryInput = {
+  category: string;
+  skills?: ApiCreateSkillItemInput[];
+};
+export type ApiCreateCertificationInput = Omit<ApiCertificationItem, 'id'>;
+export type ApiCreateAchievementInput = Omit<ApiAchievementItem, 'id'>;
+export type ApiCreatePublicationInput = Omit<ApiPublicationItem, 'id' | 'authors'> & {
+  authors?: string[];
+};
+export type ApiCreateCustomEntryInput = Omit<
+  ApiCustomEntryItem,
+  'id' | 'highlights' | 'technologies' | 'links'
+> & {
+  highlights?: string[];
+  technologies?: string[];
+  links?: ApiCreateLinkInput[];
+};
+export type ApiCreateCustomSectionInput = {
+  title: string;
+  entries?: ApiCreateCustomEntryInput[];
+};
+
+export interface ApiCreateResumeDataInput {
+  personalInfo: ApiPersonalInfo;
+  summary?: string;
+  links?: ApiCreateLinkInput[];
+  experience?: ApiCreateExperienceInput[];
+  education?: ApiCreateEducationInput[];
+  projects?: ApiCreateProjectInput[];
+  skillCategories?: ApiCreateSkillCategoryInput[];
+  certifications?: ApiCreateCertificationInput[];
+  achievements?: ApiCreateAchievementInput[];
+  publications?: ApiCreatePublicationInput[];
+  customSections?: ApiCreateCustomSectionInput[];
+  sectionOrder?: string[];
+  visibleSections?: Record<string, boolean>;
+}
+
+export interface ApiCreateResumeRequest {
+  title: string;
+  data: ApiCreateResumeDataInput;
+  initialCommitMessage?: string;
+}
+
+export interface ApiResumeSummary {
+  id: string;
+  userId: string;
+  title: string;
+  defaultBranchId: string | null;
+  deletedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApiBranchEntity {
+  id: string;
+  resumeId: string;
+  name: string;
+  displayName: string;
+  color: string;
+  description: string;
+  headCommitId: string | null;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApiCommitEntity {
+  id: string;
+  resumeId: string;
+  branchId: string | null;
+  parentCommitIds: string[];
+  message: string;
+  category: 'initial' | 'feat' | 'fix' | 'refactor' | 'ai-opt' | 'merge' | 'restore';
+  schemaVersion: number;
+  snapshot: ApiResumeData;
+  createdAt: string;
+}
+
+export interface ApiResumeWithGraph {
+  resume: ApiResumeSummary;
+  branches: ApiBranchEntity[];
+  activeBranch: ApiBranchEntity;
+  headCommit: ApiCommitEntity;
+}
+
+export interface ApiExtractedDocument {
+  fileName: string;
+  mimeType: string;
+  text: string;
+  characterCount: number;
+}

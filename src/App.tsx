@@ -1,342 +1,358 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import confetti from 'canvas-confetti';
+import { AlertCircle, CheckCircle2, Clock, Loader2, RotateCcw, Save } from 'lucide-react';
 import { Header } from './components/Header';
 import { ResumeEditor } from './components/ResumeEditor';
 import { ResumePreview } from './components/ResumePreview';
-import { SemanticDiffViewer } from './components/SemanticDiffViewer';
-import { SemanticMergeModal } from './components/SemanticMergeModal';
 import { JdOptimizerModal } from './components/JdOptimizerModal';
-import { VersionTreeModal } from './components/VersionTreeModal';
-import { BranchManagerModal } from './components/BranchManagerModal';
-import { CommitModal } from './components/CommitModal';
-import { ApplicationTracker } from './components/ApplicationTracker';
-import { AnalyticsDashboard } from './components/AnalyticsDashboard';
 import { ResearchInsightsModal } from './components/ResearchInsightsModal';
 import { OnboardingModal } from './components/OnboardingModal';
-import { GuidedStepBanner } from './components/GuidedStepBanner';
 import { LandingPage } from './components/LandingPage';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { RobotCompanion } from './components/RobotCompanion';
-import { MilestoneGateCard } from './components/MilestoneGateCard';
 import { MilestoneInfoModal } from './components/MilestoneInfoModal';
-import { MilestoneId, MILESTONE_FEATURES } from './config/milestone';
+import { AuthModal } from './components/AuthModal';
+import { useAuth } from './context/AuthContext';
+import { resumeApi } from './services/resumeApi';
+import { ApiError } from './services/apiClient';
+import { fromApiResumeGraph, toApiCreateResumeInput } from './utils/resumeAdapter';
+import {
+  clearUnsavedDraft,
+  loadUnsavedDraft,
+  saveUnsavedDraft,
+} from './utils/draftStorage';
+import type { MilestoneId } from './config/milestone';
+import type { ApiResumeSummary, ApiResumeWithGraph } from './types/api';
+import type { ResumeBranch, ResumeData, ResumeVersion } from './types/resume';
 
-import {
-  ResumeData,
-  ResumeBranch,
-  ResumeVersion,
-  JobApplication
-} from './types/resume';
-import {
-  INITIAL_BRANCHES,
-  INITIAL_VERSIONS,
-  INITIAL_APPLICATIONS,
-  MASTER_RESUME_DATA
-} from './data/initialData';
+function getDraftBranchId(graph: ApiResumeWithGraph): string {
+  return graph.resume.defaultBranchId || graph.activeBranch.id;
+}
 
 export default function App() {
-  // App Mode: 'landing' | 'onboarding' | 'workspace'
-  const [appMode, setAppMode] = React.useState<'landing' | 'onboarding' | 'workspace'>(() => {
-    const hasOnboarded = localStorage.getItem('resumeflow_has_profile');
-    return hasOnboarded === 'true' ? 'workspace' : 'landing';
-  });
+  const { status: authStatus, user, authNotice, logout, logoutAll } = useAuth();
 
-  // Milestone Gating State: 'showcase-1' | 'full'
-  const [milestone, setMilestone] = React.useState<MilestoneId>(() => {
-    const savedMilestone = localStorage.getItem('resumeflow_milestone');
-    return (savedMilestone === 'full' ? 'full' : 'showcase-1') as MilestoneId;
-  });
-  const [isMilestoneModalOpen, setIsMilestoneModalOpen] = React.useState(false);
-
-  // Sync Milestone to LocalStorage
-  React.useEffect(() => {
-    localStorage.setItem('resumeflow_milestone', milestone);
-  }, [milestone]);
-
-  // State Initialization from LocalStorage or Defaults
-  const [branches, setBranches] = React.useState<ResumeBranch[]>(() => {
-    const saved = localStorage.getItem('resumeflow_branches');
-    return saved ? JSON.parse(saved) : INITIAL_BRANCHES;
-  });
-
-  const [versions, setVersions] = React.useState<ResumeVersion[]>(() => {
-    const saved = localStorage.getItem('resumeflow_versions');
-    return saved ? JSON.parse(saved) : INITIAL_VERSIONS;
-  });
-
-  const [applications, setApplications] = React.useState<JobApplication[]>(() => {
-    const saved = localStorage.getItem('resumeflow_apps');
-    return saved ? JSON.parse(saved) : INITIAL_APPLICATIONS;
-  });
-
-  const [currentBranchId, setCurrentBranchId] = React.useState<string>('main');
-
-  // Guided step index (0 to 4)
-  const [guidedStep, setGuidedStep] = React.useState<number>(0);
-
-  // Find head version of the active branch
-  const currentBranch = branches.find(b => b.id === currentBranchId) || branches[0];
-  const branchVersions = versions.filter(v => v.branchId === currentBranch.id);
-  const headVersion =
-    branchVersions.length > 0 ? branchVersions[branchVersions.length - 1] : versions[0];
-
-  const [currentVersionId, setCurrentVersionId] = React.useState<string>(headVersion.id);
-
-  // Draft Resume in Editor
-  const [draftResume, setDraftResume] = React.useState<ResumeData>(() => {
-    const savedResume = localStorage.getItem('resumeflow_draft_resume');
-    return savedResume ? JSON.parse(savedResume) : JSON.parse(JSON.stringify(headVersion.resumeData));
-  });
-
-  // Active View Tab inside Workspace
-  const [activeView, setActiveView] = React.useState<
+  // Protected View State: 'landing' | 'onboarding' | 'workspace'
+  const [appMode, setAppMode] = useState<'landing' | 'onboarding' | 'workspace'>('landing');
+  const [activeView, setActiveView] = useState<
     'editor' | 'preview' | 'diff' | 'tracker' | 'analytics'
   >('editor');
 
-  // Modals Visibility
-  const [isVersionTreeOpen, setIsVersionTreeOpen] = React.useState(false);
-  const [isCommitModalOpen, setIsCommitModalOpen] = React.useState(false);
-  const [isMergeModalOpen, setIsMergeModalOpen] = React.useState(false);
-  const [isJdModalOpen, setIsJdModalOpen] = React.useState(false);
-  const [isBranchManagerOpen, setIsBranchManagerOpen] = React.useState(false);
-  const [isResearchModalOpen, setIsResearchModalOpen] = React.useState(false);
-  const [isOnboardingGuideOpen, setIsOnboardingGuideOpen] = React.useState(false);
+  // Auth Modal State
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
 
-  // Sync to LocalStorage
-  React.useEffect(() => {
-    localStorage.setItem('resumeflow_branches', JSON.stringify(branches));
-  }, [branches]);
+  // PostgreSQL-backed Resume State (source of truth)
+  const [resumeList, setResumeList] = useState<ApiResumeSummary[]>([]);
+  const [activeGraph, setActiveGraph] = useState<ApiResumeWithGraph | null>(null);
+  const [branches, setBranches] = useState<ResumeBranch[]>([]);
+  const [versions, setVersions] = useState<ResumeVersion[]>([]);
+  const [savedResumeData, setSavedResumeData] = useState<ResumeData | null>(null);
+  const [draftResume, setDraftResume] = useState<ResumeData | null>(null);
 
-  React.useEffect(() => {
-    localStorage.setItem('resumeflow_versions', JSON.stringify(versions));
-  }, [versions]);
+  const [isLoadingWorkspace, setIsLoadingWorkspace] = useState(false);
+  const [isMutating, setIsMutating] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const [workspaceStatusMsg, setWorkspaceStatusMsg] = useState<string | null>(null);
 
-  React.useEffect(() => {
-    localStorage.setItem('resumeflow_apps', JSON.stringify(applications));
-  }, [applications]);
+  // Modals & UI Preferences
+  const [milestone, setMilestone] = useState<MilestoneId>('showcase-1');
+  const [isMilestoneModalOpen, setIsMilestoneModalOpen] = useState(false);
+  const [isJdModalOpen, setIsJdModalOpen] = useState(false);
+  const [isResearchModalOpen, setIsResearchModalOpen] = useState(false);
+  const [isOnboardingGuideOpen, setIsOnboardingGuideOpen] = useState(false);
 
-  React.useEffect(() => {
-    localStorage.setItem('resumeflow_draft_resume', JSON.stringify(draftResume));
-  }, [draftResume]);
+  const applyGraphToWorkspace = useCallback(
+    (graph: ApiResumeWithGraph, currentUserId: string) => {
+      const mapped = fromApiResumeGraph(graph);
+      const branchIdForDraft = getDraftBranchId(graph);
+      const cachedDraft = loadUnsavedDraft(currentUserId, graph.resume.id, branchIdForDraft);
 
-  // When completing the personalized onboarding wizard
-  const handleCompleteOnboardingWizard = (userResume: ResumeData, targetRoleBranch: string) => {
-    const authorName = userResume.profile.fullName || 'Candidate';
-    const mainBranch: ResumeBranch = {
-      id: 'main',
-      name: 'main',
-      displayName: 'Master Source of Truth',
-      targetRole: userResume.profile.title || 'Master Profile',
-      color: '#121212',
-      createdAt: new Date().toISOString(),
-      headVersionId: 'v1-initial',
-      description: 'The master career record containing all verified accomplishments.'
-    };
+      setActiveGraph(graph);
+      setBranches(mapped.branches);
+      setVersions(mapped.versions);
+      setSavedResumeData(mapped.resumeData);
+      setDraftResume(
+        cachedDraft
+          ? cachedDraft.resumeData
+          : (JSON.parse(JSON.stringify(mapped.resumeData)) as ResumeData)
+      );
+      setAppMode('workspace');
+      setActiveView('editor');
+    },
+    []
+  );
 
-    const cleanBranchName = targetRoleBranch.toLowerCase().replace(/[^a-z0-9]/g, '-').slice(0, 20);
-    const roleBranch: ResumeBranch = {
-      id: `branch-${cleanBranchName}`,
-      name: cleanBranchName || 'specialized-track',
-      displayName: targetRoleBranch,
-      targetRole: targetRoleBranch,
-      color: '#264634',
-      createdAt: new Date().toISOString(),
-      headVersionId: 'v1-initial',
-      description: `Specialized career track targeting ${targetRoleBranch} positions.`
-    };
+  const loadAuthenticatedWorkspace = useCallback(
+    async (currentUserId: string, signal?: AbortSignal) => {
+      setIsLoadingWorkspace(true);
+      setWorkspaceError(null);
+      try {
+        const list = await resumeApi.listResumes({ signal });
+        setResumeList(list);
 
-    const initialCommit: ResumeVersion = {
-      id: 'v1-initial',
-      branchId: 'main',
-      parentVersionIds: [],
-      timestamp: new Date().toISOString(),
-      author: authorName,
-      commitMessage: 'Initial commit: Personalized career master initialized',
-      changeSummary: [
-        'Created candidate profile record',
-        'Initialized master skills and experience entries',
-        `Configured initial ${targetRoleBranch} track`
-      ],
-      changeCategory: 'initial',
-      resumeData: userResume,
-      tags: ['root', 'initial-snapshot']
-    };
-
-    const initialApp: JobApplication = {
-      id: `app-${Date.now()}`,
-      company: 'Target Company',
-      role: targetRoleBranch,
-      branchId: roleBranch.id,
-      versionId: 'v1-initial',
-      resumeVersionId: 'v1-initial',
-      appliedDate: new Date().toISOString().split('T')[0],
-      status: 'Saved',
-      matchScore: 86,
-      notes: 'Initial target application created during onboarding',
-      timeline: [
-        {
-          status: 'Saved',
-          date: new Date().toISOString().split('T')[0],
-          note: 'Created during personalized onboarding'
+        if (list.length === 0) {
+          setActiveGraph(null);
+          setBranches([]);
+          setVersions([]);
+          setSavedResumeData(null);
+          setDraftResume(null);
+          setAppMode('onboarding');
+          return;
         }
-      ]
-    };
 
-    setBranches([mainBranch, roleBranch]);
-    setVersions([initialCommit]);
-    setApplications([initialApp]);
-    setCurrentBranchId('main');
-    setCurrentVersionId('v1-initial');
-    setDraftResume(userResume);
+        const firstGraph = await resumeApi.getResume(list[0].id, { signal });
+        applyGraphToWorkspace(firstGraph, currentUserId);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        const msg =
+          err instanceof ApiError
+            ? err.message
+            : 'Failed to load your resumes from the server.';
+        setWorkspaceError(msg);
+      } finally {
+        setIsLoadingWorkspace(false);
+      }
+    },
+    [applyGraphToWorkspace]
+  );
 
-    localStorage.setItem('resumeflow_has_profile', 'true');
-    setAppMode('workspace');
-    setActiveView('editor');
-    setGuidedStep(0);
+  // Sync workspace strictly with authenticated session state
+  useEffect(() => {
+    if (authStatus === 'unauthenticated') {
+      setResumeList([]);
+      setActiveGraph(null);
+      setBranches([]);
+      setVersions([]);
+      setSavedResumeData(null);
+      setDraftResume(null);
+      setWorkspaceError(null);
+      setWorkspaceStatusMsg(null);
+      setAppMode('landing');
+      if (authNotice) {
+        setAuthModalMode('login');
+        setIsAuthModalOpen(true);
+      }
+      return;
+    }
 
-    // Confetti celebration
+    if (authStatus === 'authenticated' && user) {
+      setIsAuthModalOpen(false);
+      const controller = new AbortController();
+      void loadAuthenticatedWorkspace(user.id, controller.signal);
+      return () => controller.abort();
+    }
+  }, [authStatus, user?.id, authNotice, loadAuthenticatedWorkspace]);
+
+  const hasUncommittedChanges = Boolean(
+    savedResumeData &&
+      draftResume &&
+      JSON.stringify(draftResume) !== JSON.stringify(savedResumeData)
+  );
+
+  // Persist ONLY unsaved edits into user- + resume- + defaultBranchId-scoped localStorage
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !user || !activeGraph || !draftResume || !savedResumeData) {
+      return;
+    }
+    const branchIdForDraft = getDraftBranchId(activeGraph);
+    if (JSON.stringify(draftResume) !== JSON.stringify(savedResumeData)) {
+      saveUnsavedDraft(user.id, activeGraph.resume.id, branchIdForDraft, draftResume);
+    } else {
+      clearUnsavedDraft(user.id, activeGraph.resume.id, branchIdForDraft);
+    }
+  }, [authStatus, user, activeGraph, draftResume, savedResumeData]);
+
+  const handleSelectResume = async (resumeId: string) => {
+    if (!user) return;
+    setIsMutating(true);
+    setWorkspaceError(null);
+    setWorkspaceStatusMsg(null);
+    try {
+      const graph = await resumeApi.getResume(resumeId);
+      applyGraphToWorkspace(graph, user.id);
+    } catch (err) {
+      setWorkspaceError(
+        err instanceof ApiError ? err.message : 'Failed to load selected resume.'
+      );
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleCompleteOnboardingWizard = async (
+    userResume: ResumeData,
+    targetRoleBranch: string
+  ) => {
+    if (!user) return;
+    const title = `${userResume.profile.fullName || user.fullName} — ${targetRoleBranch}`.slice(
+      0,
+      255
+    );
+    const createdGraph = await resumeApi.createResume({
+      title,
+      data: toApiCreateResumeInput(userResume),
+      initialCommitMessage: `Initial commit: ${targetRoleBranch}`,
+    });
+
+    const refreshedList = await resumeApi.listResumes();
+    setResumeList(refreshedList);
+    applyGraphToWorkspace(createdGraph, user.id);
+    setWorkspaceStatusMsg(`Created "${createdGraph.resume.title}" in PostgreSQL.`);
+
     try {
       confetti({
         particleCount: 60,
         spread: 70,
-        origin: { y: 0.6 }
+        origin: { y: 0.6 },
       });
-    } catch (e) {
-      // Ignore if canvas confetti not available
+    } catch {
+      // Ignore if canvas confetti is unavailable in headless environments
     }
   };
 
-  // Google Sign-In simulation (fast setup with real user metadata if present)
-  const handleGoogleSignIn = () => {
-    setAppMode('onboarding');
+  const handleImportResumeFile = async (file: File) => {
+    if (!user) return;
+    setIsMutating(true);
+    setWorkspaceError(null);
+    setWorkspaceStatusMsg(null);
+    try {
+      const ingestedGraph = await resumeApi.ingestResumeFile(file);
+      const refreshedList = await resumeApi.listResumes();
+      setResumeList(refreshedList);
+      applyGraphToWorkspace(ingestedGraph, user.id);
+      setWorkspaceStatusMsg(`Imported "${ingestedGraph.resume.title}" into PostgreSQL.`);
+    } catch (err) {
+      const msg =
+        err instanceof ApiError ? err.message : 'Failed to import and structure resume file.';
+      setWorkspaceError(msg);
+      throw err;
+    } finally {
+      setIsMutating(false);
+    }
   };
 
-  // Switch to Staff Systems Sample Data
-  const handleLoadSampleData = () => {
-    setBranches(INITIAL_BRANCHES);
-    setVersions(INITIAL_VERSIONS);
-    setApplications(INITIAL_APPLICATIONS);
-    setCurrentBranchId('main');
-    setCurrentVersionId('v1');
-    setDraftResume(JSON.parse(JSON.stringify(MASTER_RESUME_DATA)));
-    localStorage.setItem('resumeflow_has_profile', 'true');
-    setAppMode('workspace');
-    setActiveView('editor');
-    setGuidedStep(0);
+  const handleSaveAsNewResume = async () => {
+    if (!user || !draftResume || !activeGraph) return;
+    setIsMutating(true);
+    setWorkspaceError(null);
+    setWorkspaceStatusMsg(null);
+    try {
+      const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const baseTitle = activeGraph.resume.title.replace(/\s*\(Copy.*\)$/, '');
+      const nextTitle = hasUncommittedChanges
+        ? `${baseTitle} (${timestamp})`.slice(0, 255)
+        : `${baseTitle} (Copy)`.slice(0, 255);
+
+      const created = await resumeApi.createResume({
+        title: nextTitle,
+        data: toApiCreateResumeInput(draftResume),
+        initialCommitMessage: `Created from draft of "${activeGraph.resume.title}"`,
+      });
+
+      clearUnsavedDraft(user.id, activeGraph.resume.id, getDraftBranchId(activeGraph));
+      const refreshedList = await resumeApi.listResumes();
+      setResumeList(refreshedList);
+      applyGraphToWorkspace(created, user.id);
+      setWorkspaceStatusMsg(`Saved "${created.resume.title}" as a new resume in PostgreSQL.`);
+    } catch (err) {
+      setWorkspaceError(
+        err instanceof ApiError ? err.message : 'Failed to save resume to PostgreSQL.'
+      );
+    } finally {
+      setIsMutating(false);
+    }
   };
 
-  // When branch changes, load its head version into editor
-  const handleSelectBranch = (branchId: string) => {
-    setCurrentBranchId(branchId);
-    const targetBranch = branches.find(b => b.id === branchId) || branches[0];
-    const bVersions = versions.filter(v => v.branchId === targetBranch.id);
-    const bHead = bVersions.length > 0 ? bVersions[bVersions.length - 1] : versions[0];
-    setCurrentVersionId(bHead.id);
-    setDraftResume(JSON.parse(JSON.stringify(bHead.resumeData)));
+  const handleDiscardDraft = () => {
+    if (!user || !activeGraph || !savedResumeData) return;
+    clearUnsavedDraft(user.id, activeGraph.resume.id, getDraftBranchId(activeGraph));
+    setDraftResume(JSON.parse(JSON.stringify(savedResumeData)) as ResumeData);
+    setWorkspaceStatusMsg('Unsaved local draft discarded; restored PostgreSQL snapshot.');
   };
 
-  // Check if draft has uncommitted changes compared to current loaded version
-  const currentLoadedVersion =
-    versions.find(v => v.id === currentVersionId) || headVersion;
-  const hasUncommittedChanges =
-    JSON.stringify(draftResume) !== JSON.stringify(currentLoadedVersion.resumeData);
+  const handleDeleteCurrentResume = async () => {
+    if (!user || !activeGraph) return;
+    setIsMutating(true);
+    setWorkspaceError(null);
+    setWorkspaceStatusMsg(null);
+    try {
+      const targetId = activeGraph.resume.id;
+      const targetBranchId = getDraftBranchId(activeGraph);
+      await resumeApi.deleteResume(targetId);
+      clearUnsavedDraft(user.id, targetId, targetBranchId);
 
-  // Checkout historic version
-  const handleCheckoutVersion = (version: ResumeVersion) => {
-    setCurrentBranchId(version.branchId);
-    setCurrentVersionId(version.id);
-    setDraftResume(JSON.parse(JSON.stringify(version.resumeData)));
+      const remaining = await resumeApi.listResumes();
+      setResumeList(remaining);
+      if (remaining.length === 0) {
+        setActiveGraph(null);
+        setBranches([]);
+        setVersions([]);
+        setSavedResumeData(null);
+        setDraftResume(null);
+        setAppMode('onboarding');
+      } else {
+        const nextGraph = await resumeApi.getResume(remaining[0].id);
+        applyGraphToWorkspace(nextGraph, user.id);
+      }
+      setWorkspaceStatusMsg('Resume deleted.');
+    } catch (err) {
+      setWorkspaceError(err instanceof ApiError ? err.message : 'Failed to delete resume.');
+    } finally {
+      setIsMutating(false);
+    }
   };
 
-  // Rollback to version by creating a new commit on active branch
-  const handleRollbackToVersion = (version: ResumeVersion) => {
-    const rollbackVersionId = `v${versions.length + 1}-restore`;
-    const newVersion: ResumeVersion = {
-      id: rollbackVersionId,
-      branchId: currentBranchId,
-      parentVersionIds: [headVersion.id],
-      timestamp: new Date().toISOString(),
-      author: draftResume.profile.fullName || 'Candidate',
-      commitMessage: `Rollback: Restored document state to snapshot ${version.id}`,
-      changeSummary: [
-        `Reverted all sections to match commit ${version.id}`,
-        `Original commit message: "${version.commitMessage}"`
-      ],
-      changeCategory: 'refactor',
-      resumeData: JSON.parse(JSON.stringify(version.resumeData)),
-      tags: ['rollback', `reverted-to-${version.id}`]
-    };
-
-    setVersions(prev => [...prev, newVersion]);
-    setCurrentVersionId(newVersion.id);
-    setDraftResume(JSON.parse(JSON.stringify(newVersion.resumeData)));
+  const openAuthModal = (mode: 'login' | 'register') => {
+    setAuthModalMode(mode);
+    setIsAuthModalOpen(true);
   };
 
-  // Create new branch from existing version
-  const handleCreateBranchFromVersion = (version: ResumeVersion) => {
-    const newBranchId = `branch-${Date.now()}`;
-    const newBranch: ResumeBranch = {
-      id: newBranchId,
-      name: `${version.branchId}-fork-${version.id}`,
-      displayName: `Fork of ${version.branchId} (${version.id})`,
-      targetRole: 'Specialized Track',
-      color: '#946B12',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      headVersionId: version.id,
-      description: `Forked from snapshot ${version.id}`
-    };
-
-    setBranches(prev => [...prev, newBranch]);
-    setCurrentBranchId(newBranch.id);
-    setCurrentVersionId(version.id);
-    setDraftResume(JSON.parse(JSON.stringify(version.resumeData)));
-  };
-
-  // Create new commit from draft
-  const handleCommit = (newVersion: ResumeVersion) => {
-    setVersions(prev => [...prev, newVersion]);
-    setBranches(prev =>
-      prev.map(b => (b.id === currentBranchId ? { ...b, headVersionId: newVersion.id } : b))
+  // 1. Loading Screen while restoring session via GET /api/auth/me
+  if (authStatus === 'loading' || (authStatus === 'authenticated' && isLoadingWorkspace && !activeGraph && appMode !== 'onboarding')) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#F4F1EA] text-[#121212] p-6">
+        <div className="bg-[#FAF8F5] border border-[#121212] shadow-[6px_6px_0px_0px_#121212] px-8 py-6 flex items-center gap-3">
+          <Loader2 className="w-5 h-5 animate-spin text-[#264634]" />
+          <span className="font-sans text-xs font-bold uppercase tracking-[0.2em]">
+            Restoring ResumeFlow Workspace...
+          </span>
+        </div>
+      </div>
     );
-    setCurrentVersionId(newVersion.id);
-    setDraftResume(JSON.parse(JSON.stringify(newVersion.resumeData)));
-  };
+  }
 
-  // Complete semantic merge
-  const handleCompleteMerge = (newVersion: ResumeVersion, targetBranchId: string) => {
-    setVersions(prev => [...prev, newVersion]);
-    setBranches(prev =>
-      prev.map(b => (b.id === targetBranchId ? { ...b, headVersionId: newVersion.id } : b))
-    );
-    setCurrentBranchId(targetBranchId);
-    setCurrentVersionId(newVersion.id);
-    setDraftResume(JSON.parse(JSON.stringify(newVersion.resumeData)));
-  };
-
-  // Apply suggestions from AI JD Optimizer
-  const handleApplySuggestions = (updatedResume: ResumeData) => {
-    setDraftResume(updatedResume);
-  };
-
-  // RENDER 1: Landing Page Mode
-  if (appMode === 'landing') {
+  // 2. Unauthenticated View (Protected Guard: landing + AuthModal ONLY)
+  if (authStatus !== 'authenticated' || !user || appMode === 'landing') {
     return (
       <div className="min-h-screen flex flex-col bg-[#F4F1EA] text-[#121212]">
         <LandingPage
-          onStartOnboarding={() => setAppMode('onboarding')}
-          onGoogleSignIn={handleGoogleSignIn}
-          onExploreSample={handleLoadSampleData}
+          isAuthenticated={authStatus === 'authenticated'}
+          onReturnToWorkspace={() =>
+            setAppMode(activeGraph ? 'workspace' : 'onboarding')
+          }
+          onOpenAuth={openAuthModal}
           onOpenResearch={() => setIsResearchModalOpen(true)}
           milestone={milestone}
           onOpenMilestoneInfo={() => setIsMilestoneModalOpen(true)}
         />
 
-        {/* Cursor Following Robot Scribe Companion */}
+        {authStatus !== 'authenticated' && (
+          <AuthModal
+            isOpen={isAuthModalOpen}
+            initialMode={authModalMode}
+            onClose={() => setIsAuthModalOpen(false)}
+          />
+        )}
+
         <RobotCompanion
-          userName={draftResume.profile.fullName || 'there'}
+          userName={user?.fullName || 'there'}
           currentView="landing"
-          onOpenOnboarding={() => setAppMode('onboarding')}
+          onOpenOnboarding={() =>
+            authStatus === 'authenticated'
+              ? setAppMode('onboarding')
+              : openAuthModal('register')
+          }
         />
 
         <ResearchInsightsModal
@@ -354,20 +370,35 @@ export default function App() {
     );
   }
 
-  // RENDER 2: Multi-Step Personal Onboarding Wizard
-  if (appMode === 'onboarding') {
+  // 3. Authenticated Onboarding Wizard (creates real PostgreSQL resume via API)
+  if (appMode === 'onboarding' || !activeGraph || !draftResume || !savedResumeData) {
     return (
       <div className="min-h-screen flex flex-col bg-[#F4F1EA] text-[#121212]">
-        <OnboardingWizard
-          onComplete={handleCompleteOnboardingWizard}
-          onCancel={() => setAppMode('landing')}
-          onUseSample={handleLoadSampleData}
-        />
+        {workspaceError && (
+          <div className="bg-[#FEF2F2] border-b border-[#991B1B] px-6 py-2.5 text-xs text-[#991B1B] flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{workspaceError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setWorkspaceError(null)}
+              className="font-mono underline cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
-        {/* Cursor Following Robot Companion */}
-        <RobotCompanion
-          userName="there"
-          currentView="onboarding"
+        <OnboardingWizard
+          initialFullName={user.fullName}
+          initialEmail={user.email}
+          canCancel={resumeList.length > 0 && Boolean(activeGraph)}
+          onComplete={handleCompleteOnboardingWizard}
+          onImportFile={handleImportResumeFile}
+          onCancel={() => {
+            if (activeGraph) setAppMode('workspace');
+          }}
         />
 
         <ResearchInsightsModal
@@ -385,39 +416,59 @@ export default function App() {
     );
   }
 
-  // RENDER 3: Main Workspace Mode
+  const currentBranch = branches[0] ?? {
+    id: activeGraph.activeBranch.id,
+    name: activeGraph.activeBranch.name,
+    displayName: activeGraph.activeBranch.displayName,
+    color: activeGraph.activeBranch.color,
+    description: activeGraph.activeBranch.description,
+    targetRole: activeGraph.resume.title,
+    headVersionId: activeGraph.headCommit.id,
+    createdAt: activeGraph.activeBranch.createdAt,
+  };
+
+  const currentVersion = versions[0] ?? {
+    id: activeGraph.headCommit.id,
+    branchId: activeGraph.activeBranch.id,
+    parentVersionIds: activeGraph.headCommit.parentCommitIds,
+    timestamp: activeGraph.headCommit.createdAt,
+    author: user.fullName,
+    commitMessage: activeGraph.headCommit.message,
+    changeSummary: [],
+    changeCategory: 'initial' as const,
+    resumeData: savedResumeData,
+  };
+
+  // 4. Protected Main Workspace (PostgreSQL-backed)
   return (
     <div className="min-h-screen flex flex-col bg-[#F4F1EA] text-[#121212] font-sans selection:bg-[#121212] selection:text-[#F4F1EA]">
-      {/* Top Main Navigation Header */}
       <Header
-        userName={draftResume.profile.fullName || 'Candidate'}
-        candidateTitle={draftResume.profile.title || 'Software Engineer'}
+        userName={user.fullName}
+        userEmail={user.email}
+        candidateTitle={draftResume.profile.title || 'Candidate'}
+        resumes={resumeList}
+        activeResumeId={activeGraph.resume.id}
+        onSelectResume={handleSelectResume}
+        onSaveAsNewResume={handleSaveAsNewResume}
+        onImportResumeFile={handleImportResumeFile}
+        onDeleteCurrentResume={handleDeleteCurrentResume}
+        onLogout={() => {
+          void logout();
+        }}
+        onLogoutAll={() => {
+          void logoutAll();
+        }}
+        isBusy={isMutating}
         branches={branches}
         currentBranch={currentBranch}
-        currentVersion={currentLoadedVersion}
-        onSelectBranch={handleSelectBranch}
-        onOpenCommitModal={() => {
-          setGuidedStep(2);
-          setIsCommitModalOpen(true);
-        }}
-        onOpenVersionTree={() => setIsVersionTreeOpen(true)}
-        onOpenDiffModal={() => setActiveView('diff')}
-        onOpenMergeModal={() => setIsMergeModalOpen(true)}
-        onOpenJdModal={() => {
-          setGuidedStep(1);
-          setIsJdModalOpen(true);
-        }}
-        onOpenBranchManager={() => {
-          setGuidedStep(3);
-          setIsBranchManagerOpen(true);
-        }}
+        currentVersion={currentVersion}
+        onOpenJdModal={() => setIsJdModalOpen(true)}
         onOpenAnalytics={() => setActiveView('analytics')}
         onOpenTracker={() => setActiveView('tracker')}
         onOpenResearch={() => setIsResearchModalOpen(true)}
         onOpenOnboarding={() => setIsOnboardingGuideOpen(true)}
         onOpenOnboardingWizard={() => setAppMode('onboarding')}
         onNavigateLanding={() => setAppMode('landing')}
-        onResetToSample={handleLoadSampleData}
         activeView={activeView}
         setActiveView={setActiveView}
         hasUncommittedChanges={hasUncommittedChanges}
@@ -425,35 +476,88 @@ export default function App() {
         onOpenMilestoneModal={() => setIsMilestoneModalOpen(true)}
       />
 
-      {/* Guided Step Progress Banner */}
-      <GuidedStepBanner
-        currentStep={guidedStep}
-        onSelectStep={setGuidedStep}
-        onOpenEditor={() => {
-          setGuidedStep(0);
-          setActiveView('editor');
-        }}
-        onOpenJdOptimizer={() => {
-          setGuidedStep(1);
-          setIsJdModalOpen(true);
-        }}
-        onOpenCommitModal={() => {
-          setGuidedStep(2);
-          setIsCommitModalOpen(true);
-        }}
-        onOpenBranchManager={() => {
-          setGuidedStep(3);
-          setIsBranchManagerOpen(true);
-        }}
-        onOpenPreview={() => {
-          setGuidedStep(4);
-          setActiveView('preview');
-        }}
-        onReopenTour={() => setIsOnboardingGuideOpen(true)}
-        hasUncommittedChanges={hasUncommittedChanges}
-        branchCount={branches.length}
-        versionCount={versions.length}
-      />
+      {/* Explicit Saved PostgreSQL Data vs Unsaved Draft Status Bar */}
+      <div className="border-b border-[#121212] bg-[#FAF8F5] px-4 md:px-8 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <span className="font-sans font-bold uppercase tracking-[0.15em] text-[10px] text-[#121212]/60">
+            PostgreSQL Record:
+          </span>
+          <span className="font-serif-display font-bold italic text-sm text-[#121212]">
+            {activeGraph.resume.title}
+          </span>
+          {hasUncommittedChanges ? (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#FFF8E6] border border-[#946B12] text-[#946B12] font-mono text-[10px] font-bold">
+              <Clock className="w-3 h-3" />
+              UNSAVED LOCAL DRAFT (Branch commits arrive in Phase 4)
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#ECFDF5] border border-[#264634] text-[#264634] font-mono text-[10px] font-bold">
+              <CheckCircle2 className="w-3 h-3" />
+              SYNCED WITH POSTGRESQL
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {hasUncommittedChanges && (
+            <>
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={handleDiscardDraft}
+                className="flex items-center gap-1 px-2.5 py-1 bg-[#FAF8F5] hover:bg-[#EAE6DC] border border-[#121212] text-[10px] font-sans font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Discard Draft</span>
+              </button>
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={handleSaveAsNewResume}
+                className="flex items-center gap-1 px-2.5 py-1 bg-[#264634] hover:bg-[#1b3225] text-[#F4F1EA] border border-[#121212] text-[10px] font-sans font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3 h-3" />
+                <span>Save as New Resume</span>
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {workspaceError && (
+        <div
+          role="alert"
+          className="border-b border-[#991B1B] bg-[#FEF2F2] px-4 md:px-8 py-2 text-xs text-[#991B1B] flex items-center justify-between"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{workspaceError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setWorkspaceError(null)}
+            className="underline font-mono cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {workspaceStatusMsg && !workspaceError && (
+        <div
+          role="status"
+          className="border-b border-[#264634]/30 bg-[#ECFDF5] px-4 md:px-8 py-1.5 text-xs text-[#264634] flex items-center justify-between"
+        >
+          <span>{workspaceStatusMsg}</span>
+          <button
+            type="button"
+            onClick={() => setWorkspaceStatusMsg(null)}
+            className="underline font-mono cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Main View Container */}
       <main className="flex-1 flex flex-col overflow-hidden">
@@ -469,133 +573,56 @@ export default function App() {
           <ResumePreview
             resumeData={draftResume}
             branchName={currentBranch.name}
-            versionId={currentLoadedVersion.id}
+            versionId={currentVersion.id.slice(0, 8)}
           />
         )}
 
-        {activeView === 'diff' &&
-          (milestone === 'showcase-1' ? (
-            <MilestoneGateCard
-              feature={MILESTONE_FEATURES.semanticDiff}
-              onUnlockMilestone={() => setMilestone('full')}
-              onNavigateToCore={() => setActiveView('editor')}
-            />
-          ) : (
-            <SemanticDiffViewer
-              versions={versions}
-              currentVersion={currentLoadedVersion}
-            />
-          ))}
-
-        {activeView === 'tracker' &&
-          (milestone === 'showcase-1' ? (
-            <MilestoneGateCard
-              feature={MILESTONE_FEATURES.appTracker}
-              onUnlockMilestone={() => setMilestone('full')}
-              onNavigateToCore={() => setActiveView('editor')}
-            />
-          ) : (
-            <ApplicationTracker
-              applications={applications}
-              branches={branches}
-              versions={versions}
-              onUpdateApplication={updated =>
-                setApplications(prev => prev.map(a => (a.id === updated.id ? updated : a)))
-              }
-              onAddApplication={newApp => setApplications(prev => [newApp, ...prev])}
-              onDeleteApplication={appId =>
-                setApplications(prev => prev.filter(a => a.id !== appId))
-              }
-              onViewVersion={versionId => {
-                const targetVer = versions.find(v => v.id === versionId);
-                if (targetVer) {
-                  handleCheckoutVersion(targetVer);
-                  setActiveView('preview');
-                }
-              }}
-            />
-          ))}
-
-        {activeView === 'analytics' &&
-          (milestone === 'showcase-1' ? (
-            <MilestoneGateCard
-              feature={MILESTONE_FEATURES.analyticsDashboard}
-              onUnlockMilestone={() => setMilestone('full')}
-              onNavigateToCore={() => setActiveView('editor')}
-            />
-          ) : (
-            <AnalyticsDashboard
-              versions={versions}
-              branches={branches}
-              applications={applications}
-            />
-          ))}
+        {(activeView === 'diff' || activeView === 'tracker' || activeView === 'analytics') && (
+          <div className="flex-1 flex items-center justify-center p-8">
+            <div className="bg-[#FAF8F5] border border-[#121212] shadow-[6px_6px_0px_0px_#121212] max-w-lg p-6 space-y-3 text-center">
+              <span className="font-mono text-[10px] uppercase tracking-[0.2em] px-2 py-0.5 bg-[#121212] text-[#F4F1EA]">
+                Phase 4 Roadmap
+              </span>
+              <h3 className="font-serif-display text-2xl font-bold italic text-[#121212]">
+                {activeView === 'diff'
+                  ? 'Semantic Diff Engine'
+                  : activeView === 'tracker'
+                    ? 'Application Tracker'
+                    : 'Trajectory Analytics'}
+              </h3>
+              <p className="font-editorial-body text-sm text-[#121212]/75 italic">
+                Version history commits, multi-branch workflows, and backend comparison views are
+                scheduled for Phase 4. Your active PostgreSQL resume and unsaved local edits remain
+                available in the Editor and Preview views.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveView('editor')}
+                className="px-4 py-2 bg-[#121212] text-[#F4F1EA] text-xs font-sans font-bold uppercase tracking-wider cursor-pointer"
+              >
+                Return to Editor
+              </button>
+            </div>
+          </div>
+        )}
       </main>
 
-      {/* Interactive Cursor Following Robot Scribe Companion in Workspace */}
       <RobotCompanion
-        userName={draftResume.profile.fullName || 'Candidate'}
+        userName={user.fullName}
         currentView={activeView}
         activeBranch={currentBranch.name}
         onOpenJdModal={() => setIsJdModalOpen(true)}
-        onOpenCommitModal={() => setIsCommitModalOpen(true)}
-        onOpenBranchManager={() => setIsBranchManagerOpen(true)}
+        onOpenCommitModal={handleSaveAsNewResume}
+        onOpenBranchManager={() => setAppMode('onboarding')}
         onOpenOnboarding={() => setIsOnboardingGuideOpen(true)}
         onNavigateLanding={() => setAppMode('landing')}
-      />
-
-      {/* Modals */}
-      <VersionTreeModal
-        isOpen={isVersionTreeOpen}
-        onClose={() => setIsVersionTreeOpen(false)}
-        versions={versions}
-        branches={branches}
-        currentVersionId={currentVersionId}
-        onCheckoutVersion={handleCheckoutVersion}
-        onRollbackToVersion={handleRollbackToVersion}
-        onCompareWithVersion={() => {
-          setIsVersionTreeOpen(false);
-          setActiveView('diff');
-        }}
-        onCreateBranchFromVersion={handleCreateBranchFromVersion}
-      />
-
-      <CommitModal
-        isOpen={isCommitModalOpen}
-        onClose={() => setIsCommitModalOpen(false)}
-        currentBranch={currentBranch}
-        headVersion={headVersion}
-        draftResumeData={draftResume}
-        onCommit={handleCommit}
-      />
-
-      <SemanticMergeModal
-        isOpen={isMergeModalOpen}
-        onClose={() => setIsMergeModalOpen(false)}
-        branches={branches}
-        currentBranch={currentBranch}
-        versions={versions}
-        onCompleteMerge={handleCompleteMerge}
       />
 
       <JdOptimizerModal
         isOpen={isJdModalOpen}
         onClose={() => setIsJdModalOpen(false)}
         resumeData={draftResume}
-        onApplySuggestions={handleApplySuggestions}
-      />
-
-      <BranchManagerModal
-        isOpen={isBranchManagerOpen}
-        onClose={() => setIsBranchManagerOpen(false)}
-        branches={branches}
-        currentBranchId={currentBranchId}
-        versions={versions}
-        onSelectBranch={handleSelectBranch}
-        onCreateBranch={newBranch => {
-          setBranches(prev => [...prev, newBranch]);
-          handleSelectBranch(newBranch.id);
-        }}
+        onApplySuggestions={setDraftResume}
       />
 
       <ResearchInsightsModal
@@ -606,12 +633,10 @@ export default function App() {
       <OnboardingModal
         isOpen={isOnboardingGuideOpen}
         onClose={() => setIsOnboardingGuideOpen(false)}
-        onSelectOption={option => {
+        onSelectOption={(option) => {
           setIsOnboardingGuideOpen(false);
           if (option === 'fresh') {
             setAppMode('onboarding');
-          } else if (option === 'sample') {
-            handleLoadSampleData();
           }
         }}
       />

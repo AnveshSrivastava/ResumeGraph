@@ -19,27 +19,39 @@ import {
   Layers,
   Wand2,
   FileText,
-  Bot
+  Bot,
+  Upload,
+  Loader2,
+  AlertCircle
 } from 'lucide-react';
 import { ResumeData, SkillCategory } from '../types/resume';
 
 interface OnboardingWizardProps {
-  onComplete: (userResume: ResumeData, targetRoleBranch: string) => void;
+  initialFullName?: string;
+  initialEmail?: string;
+  canCancel?: boolean;
+  onComplete: (userResume: ResumeData, targetRoleBranch: string) => Promise<void> | void;
+  onImportFile?: (file: File) => Promise<void>;
   onCancel: () => void;
-  onUseSample: () => void;
 }
 
 export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
+  initialFullName = '',
+  initialEmail = '',
+  canCancel = false,
   onComplete,
+  onImportFile,
   onCancel,
-  onUseSample
 }) => {
   const [currentStep, setCurrentStep] = useState<number>(1);
+  const [isSaving, setIsSaving] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Form State
-  const [fullName, setFullName] = useState('');
+  const [fullName, setFullName] = useState(initialFullName);
   const [targetTitle, setTargetTitle] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initialEmail);
   const [phone, setPhone] = useState('');
   const [location, setLocation] = useState('');
   const [linkedin, setLinkedin] = useState('');
@@ -88,7 +100,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     );
   };
 
-  const handleFinish = () => {
+  const handleFinish = async () => {
+    setSubmitError(null);
+    setIsSaving(true);
     const chosenRole = primaryBranchRole === 'Custom Specialization...' ? customBranchRole || 'Software Engineer' : primaryBranchRole;
     const finalFullName = fullName.trim() || 'Candidate Name';
     const finalTitle = targetTitle.trim() || chosenRole;
@@ -190,7 +204,28 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       }
     };
 
-    onComplete(newResume, chosenRole);
+    try {
+      await onComplete(newResume, chosenRole);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Failed to create resume');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onImportFile) return;
+    setSubmitError(null);
+    setIsSaving(true);
+    try {
+      await onImportFile(file);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Failed to import resume document');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -212,20 +247,50 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         </div>
 
         <div className="flex items-center gap-3">
-          <button
-            onClick={onUseSample}
-            className="text-xs font-editorial-body italic text-[#121212]/70 hover:text-[#121212] underline"
-          >
-            Or load sample engineer profile
-          </button>
-          <button
-            onClick={onCancel}
-            className="text-xs font-sans font-bold uppercase tracking-wider px-3 py-1 border border-[#121212]/40 hover:border-[#121212] bg-[#FAF8F5]"
-          >
-            Cancel
-          </button>
+          {onImportFile && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center gap-1.5 text-xs font-sans font-bold uppercase tracking-wider px-3 py-1 border border-[#121212] bg-[#FAF8F5] hover:bg-[#EAE6DC] shadow-[2px_2px_0px_0px_#121212] cursor-pointer disabled:opacity-60"
+              >
+                <Upload className="w-3.5 h-3.5 text-[#264634]" />
+                <span>Import PDF / DOCX</span>
+              </button>
+            </>
+          )}
+          {canCancel && (
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={onCancel}
+              className="text-xs font-sans font-bold uppercase tracking-wider px-3 py-1 border border-[#121212]/40 hover:border-[#121212] bg-[#FAF8F5] cursor-pointer disabled:opacity-60"
+            >
+              Back to Workspace
+            </button>
+          )}
         </div>
       </div>
+
+      {submitError && (
+        <div className="max-w-3xl mx-auto w-full px-4 md:px-8 pt-4">
+          <div
+            role="alert"
+            className="flex items-start gap-2 p-3 bg-[#FEF2F2] border border-[#991B1B] text-xs text-[#991B1B]"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{submitError}</span>
+          </div>
+        </div>
+      )}
 
       {/* Main Wizard Card */}
       <div className="max-w-3xl mx-auto w-full p-4 md:p-8 flex-1 flex flex-col justify-center">
@@ -674,11 +739,17 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               </button>
             ) : (
               <button
+                type="button"
+                disabled={isSaving}
                 onClick={handleFinish}
-                className="flex items-center gap-1.5 px-6 py-2 bg-[#264634] hover:bg-[#1D3628] text-[#F4F1EA] font-sans font-bold text-xs uppercase tracking-wider border border-[#121212] shadow-[3px_3px_0px_0px_#121212] transition-all cursor-pointer"
+                className="flex items-center gap-1.5 px-6 py-2 bg-[#264634] hover:bg-[#1D3628] disabled:opacity-60 text-[#F4F1EA] font-sans font-bold text-xs uppercase tracking-wider border border-[#121212] shadow-[3px_3px_0px_0px_#121212] transition-all cursor-pointer"
               >
-                <Sparkles className="w-4 h-4" />
-                <span>Initialize My ResumeFlow &rarr;</span>
+                {isSaving ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Sparkles className="w-4 h-4" />
+                )}
+                <span>{isSaving ? 'Creating Resume...' : 'Create Resume in PostgreSQL →'}</span>
               </button>
             )}
           </div>
