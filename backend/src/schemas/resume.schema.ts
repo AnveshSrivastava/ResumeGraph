@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   CORE_SECTION_KEYS,
   CreateResumeDataInput,
@@ -654,14 +654,31 @@ export function assignResumeDataIds(input: CreateResumeDataInput): ResumeData {
   });
 }
 
+export type EntityIdFactory = (pathKey: string) => string;
+
+/**
+ * Generates deterministic RFC-4122-shaped UUIDs seeded by `(resumeId, branchId, baseCommitId)`
+ * and collection path so draft-recovery preview and commit assign identical IDs to unsaved additions.
+ */
+export function createDeterministicUuidFactory(seed: string): EntityIdFactory {
+  return (pathKey: string): string => {
+    const hash = createHash('sha256').update(`${seed}:${pathKey}`).digest();
+    const bytes = Buffer.from(hash.subarray(0, 16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = bytes.toString('hex');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+  };
+}
+
 function mapCollectionById<T extends { id?: string }, R extends { id: string }>(
   updatedItems: T[] | undefined,
   existingItems: R[],
-  updateItem: (existing: R, item: Omit<T, 'id'>) => R,
-  createItem: (item: Omit<T, 'id'>) => R
+  updateItem: (existing: R, item: Omit<T, 'id'>, index: number) => R,
+  createItem: (item: Omit<T, 'id'>, index: number) => R
 ): R[] {
   if (!updatedItems) return existingItems;
-  return updatedItems.map((item) => {
+  return updatedItems.map((item, idx) => {
     if (item.id) {
       const found = existingItems.find((e) => e.id === item.id);
       if (!found) {
@@ -671,10 +688,10 @@ function mapCollectionById<T extends { id?: string }, R extends { id: string }>(
         );
       }
       const { id: _providedId, ...rest } = item;
-      return updateItem(found, rest as Omit<T, 'id'>);
+      return updateItem(found, rest as Omit<T, 'id'>, idx);
     }
     const { id: _omittedId, ...rest } = item;
-    return createItem(rest as Omit<T, 'id'>);
+    return createItem(rest as Omit<T, 'id'>, idx);
   });
 }
 
@@ -686,20 +703,21 @@ function mapCollectionById<T extends { id?: string }, R extends { id: string }>(
  */
 export function normalizeResumeDataForUpdate(
   update: UpdateResumeDataInput,
-  existing: ResumeData
+  existing: ResumeData,
+  idFactory: EntityIdFactory = () => randomUUID()
 ): ResumeData {
   const newlyCreatedCustomIds: string[] = [];
 
   const customSections = mapCollectionById(
     update.customSections,
     existing.customSections,
-    (foundSection, item) => ({
+    (foundSection, item, csIdx) => ({
       id: foundSection.id,
       title: item.title ?? foundSection.title,
       entries: mapCollectionById(
         item.entries,
         foundSection.entries,
-        (foundEntry, entryUpdate) => ({
+        (foundEntry, entryUpdate, eIdx) => ({
           ...foundEntry,
           ...entryUpdate,
           id: foundEntry.id,
@@ -709,16 +727,19 @@ export function normalizeResumeDataForUpdate(
             entryUpdate.links,
             foundEntry.links,
             (foundLink, linkUpdate) => ({ ...foundLink, ...linkUpdate, id: foundLink.id }),
-            (newLink) => {
+            (newLink, lIdx) => {
               const validated = createLinkInputSchema.parse(newLink);
-              return { id: randomUUID(), ...validated };
+              return {
+                id: idFactory(`customSections[${csIdx}].entries[${eIdx}].links[${lIdx}]`),
+                ...validated,
+              };
             }
           ),
         }),
-        (newEntry) => {
+        (newEntry, eIdx) => {
           const validated = createCustomEntryInputSchema.parse(newEntry);
           return {
-            id: randomUUID(),
+            id: idFactory(`customSections[${csIdx}].entries[${eIdx}]`),
             title: validated.title,
             subtitle: validated.subtitle,
             description: validated.description,
@@ -729,23 +750,23 @@ export function normalizeResumeDataForUpdate(
             location: validated.location,
             highlights: validated.highlights ?? [],
             technologies: validated.technologies ?? [],
-            links: (validated.links ?? []).map((l) => ({
-              id: randomUUID(),
+            links: (validated.links ?? []).map((l, lIdx) => ({
+              id: idFactory(`customSections[${csIdx}].entries[${eIdx}].links[${lIdx}]`),
               ...l,
             })),
           };
         }
       ),
     }),
-    (newSection) => {
+    (newSection, csIdx) => {
       const validated = createCustomSectionInputSchema.parse(newSection);
-      const id = randomUUID();
+      const id = idFactory(`customSections[${csIdx}]`);
       newlyCreatedCustomIds.push(id);
       return {
         id,
         title: validated.title,
-        entries: (validated.entries ?? []).map((entry) => ({
-          id: randomUUID(),
+        entries: (validated.entries ?? []).map((entry, eIdx) => ({
+          id: idFactory(`customSections[${csIdx}].entries[${eIdx}]`),
           title: entry.title,
           subtitle: entry.subtitle,
           description: entry.description,
@@ -756,8 +777,8 @@ export function normalizeResumeDataForUpdate(
           location: entry.location,
           highlights: entry.highlights ?? [],
           technologies: entry.technologies ?? [],
-          links: (entry.links ?? []).map((l) => ({
-            id: randomUUID(),
+          links: (entry.links ?? []).map((l, lIdx) => ({
+            id: idFactory(`customSections[${csIdx}].entries[${eIdx}].links[${lIdx}]`),
             ...l,
           })),
         })),
@@ -768,7 +789,7 @@ export function normalizeResumeDataForUpdate(
   const skillCategories = mapCollectionById(
     update.skillCategories,
     existing.skillCategories,
-    (foundCat, catUpdate) => ({
+    (foundCat, catUpdate, catIdx) => ({
       id: foundCat.id,
       category: catUpdate.category ?? foundCat.category,
       skills: mapCollectionById(
@@ -779,23 +800,23 @@ export function normalizeResumeDataForUpdate(
           ...skillUpdate,
           id: foundSkill.id,
         }),
-        (newSkill) => {
+        (newSkill, sIdx) => {
           const validated = createSkillItemInputSchema.parse(newSkill);
           return {
-            id: randomUUID(),
+            id: idFactory(`skillCategories[${catIdx}].skills[${sIdx}]`),
             name: validated.name,
             ...(validated.level !== undefined ? { level: validated.level } : {}),
           };
         }
       ),
     }),
-    (newCat) => {
+    (newCat, catIdx) => {
       const validated = createSkillCategoryInputSchema.parse(newCat);
       return {
-        id: randomUUID(),
+        id: idFactory(`skillCategories[${catIdx}]`),
         category: validated.category,
-        skills: (validated.skills ?? []).map((s) => ({
-          id: randomUUID(),
+        skills: (validated.skills ?? []).map((s, sIdx) => ({
+          id: idFactory(`skillCategories[${catIdx}].skills[${sIdx}]`),
           name: s.name,
           ...(s.level !== undefined ? { level: s.level } : {}),
         })),
@@ -852,19 +873,19 @@ export function normalizeResumeDataForUpdate(
       update.links,
       existing.links,
       (found, rest) => ({ ...found, ...rest, id: found.id }),
-      (item) => {
+      (item, idx) => {
         const validated = createLinkInputSchema.parse(item);
-        return { id: randomUUID(), ...validated };
+        return { id: idFactory(`links[${idx}]`), ...validated };
       }
     ),
     experience: mapCollectionById(
       update.experience,
       existing.experience,
       (found, rest) => ({ ...found, ...rest, id: found.id }),
-      (item) => {
+      (item, idx) => {
         const validated = createExperienceInputSchema.parse(item);
         return {
-          id: randomUUID(),
+          id: idFactory(`experience[${idx}]`),
           company: validated.company,
           position: validated.position,
           location: validated.location,
@@ -881,10 +902,10 @@ export function normalizeResumeDataForUpdate(
       update.education,
       existing.education,
       (found, rest) => ({ ...found, ...rest, id: found.id }),
-      (item) => {
+      (item, idx) => {
         const validated = createEducationInputSchema.parse(item);
         return {
-          id: randomUUID(),
+          id: idFactory(`education[${idx}]`),
           institution: validated.institution,
           degree: validated.degree,
           fieldOfStudy: validated.fieldOfStudy,
@@ -903,10 +924,10 @@ export function normalizeResumeDataForUpdate(
       update.projects,
       existing.projects,
       (found, rest) => ({ ...found, ...rest, id: found.id }),
-      (item) => {
+      (item, idx) => {
         const validated = createProjectInputSchema.parse(item);
         return {
-          id: randomUUID(),
+          id: idFactory(`projects[${idx}]`),
           name: validated.name,
           tagline: validated.tagline,
           role: validated.role,
@@ -927,28 +948,28 @@ export function normalizeResumeDataForUpdate(
       update.certifications,
       existing.certifications,
       (found, rest) => ({ ...found, ...rest, id: found.id }),
-      (item) => {
+      (item, idx) => {
         const validated = createCertificationInputSchema.parse(item);
-        return { id: randomUUID(), ...validated };
+        return { id: idFactory(`certifications[${idx}]`), ...validated };
       }
     ),
     achievements: mapCollectionById(
       update.achievements,
       existing.achievements,
       (found, rest) => ({ ...found, ...rest, id: found.id }),
-      (item) => {
+      (item, idx) => {
         const validated = createAchievementInputSchema.parse(item);
-        return { id: randomUUID(), ...validated };
+        return { id: idFactory(`achievements[${idx}]`), ...validated };
       }
     ),
     publications: mapCollectionById(
       update.publications,
       existing.publications,
       (found, rest) => ({ ...found, ...rest, id: found.id }),
-      (item) => {
+      (item, idx) => {
         const validated = createPublicationInputSchema.parse(item);
         return {
-          id: randomUUID(),
+          id: idFactory(`publications[${idx}]`),
           title: validated.title,
           publisher: validated.publisher,
           date: validated.date,

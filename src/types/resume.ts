@@ -216,7 +216,13 @@ export interface SemanticDiffResult {
 }
 
 // Semantic Merge & Conflict Model
-export type ConflictType = 'duplicate' | 'contradictory_field' | 'conflicting_content' | 'summary_divergence';
+export type ConflictType =
+  | 'summary_divergence'
+  | 'contradictory_field'
+  | 'ordered_list_conflict'
+  | 'modify_delete_conflict'
+  | 'ordering_conflict'
+  | 'visibility_conflict';
 
 export interface MergeConflictItem {
   id: string;

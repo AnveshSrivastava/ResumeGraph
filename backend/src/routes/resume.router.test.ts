@@ -273,4 +273,64 @@ describe('Resume API Endpoints', () => {
       .send({ snapshot: {} });
     expect(putAttempt.status).toBe(404);
   });
+
+  it('enforces auth, CSRF, and pre-DB Zod validation across Phase 5 merge & draft-recovery routes', async () => {
+    const branchId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const commitId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+    expect((await request(app).post(`/api/resumes/${resumeId}/merge/preview`).send({})).status).toBe(401);
+    expect((await request(app).post(`/api/resumes/${resumeId}/merge`).send({})).status).toBe(401);
+
+    mockValidSession();
+    const previewSpy = vi.spyOn(resumeService, 'previewMerge');
+    const executeSpy = vi.spyOn(resumeService, 'executeMerge');
+    const draftPrevSpy = vi.spyOn(resumeService, 'previewDraftRecovery');
+    const draftCommitSpy = vi.spyOn(resumeService, 'commitDraftRecovery');
+
+    // Missing CSRF rejected 403
+    expect(
+      (
+        await request(app)
+          .post(`/api/resumes/${resumeId}/merge/preview`)
+          .set('Cookie', sessionCookie)
+          .send({ sourceBranchId: branchId, targetBranchId: commitId })
+      ).status
+    ).toBe(403);
+    expect(previewSpy).not.toHaveBeenCalled();
+
+    // Same source and target branch rejected 400
+    const sameBranch = await request(app)
+      .post(`/api/resumes/${resumeId}/merge/preview`)
+      .set('Cookie', sessionCookie)
+      .set(env.CSRF_HEADER_NAME, csrfToken)
+      .send({ sourceBranchId: branchId, targetBranchId: branchId });
+    expect(sameBranch.status).toBe(400);
+    expect(previewSpy).not.toHaveBeenCalled();
+
+    // Bad UUID in executeMerge rejected 400 before service
+    const badExec = await request(app)
+      .post('/api/resumes/bad-uuid/merge')
+      .set('Cookie', sessionCookie)
+      .set(env.CSRF_HEADER_NAME, csrfToken)
+      .send({});
+    expect(badExec.status).toBe(400);
+    expect(executeSpy).not.toHaveBeenCalled();
+
+    // Bad category in draft recovery commit (must reject 'merge')
+    const badRecovery = await request(app)
+      .post(`/api/resumes/${resumeId}/branches/${branchId}/draft-recovery/commit`)
+      .set('Cookie', sessionCookie)
+      .set(env.CSRF_HEADER_NAME, csrfToken)
+      .send({
+        baseCommitId: commitId,
+        expectedTargetHeadCommitId: commitId,
+        draftData: { summary: 'test' },
+        message: 'Recovered',
+        category: 'merge',
+        resolutions: [],
+      });
+    expect(badRecovery.status).toBe(400);
+    expect(draftPrevSpy).not.toHaveBeenCalled();
+    expect(draftCommitSpy).not.toHaveBeenCalled();
+  });
 });

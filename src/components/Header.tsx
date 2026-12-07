@@ -49,6 +49,7 @@ interface HeaderProps {
   onOpenBranchManager: () => void;
   onOpenCommitModal: () => void;
   onOpenVersionTree: () => void;
+  onOpenMergeModal: () => void;
   onOpenJdModal: () => void;
   onOpenAnalytics: () => void;
   onOpenTracker: () => void;
@@ -84,6 +85,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenBranchManager,
   onOpenCommitModal,
   onOpenVersionTree,
+  onOpenMergeModal,
   onOpenJdModal,
   onOpenResearch,
   onOpenOnboarding,
@@ -543,18 +545,21 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
 
-        {/* Action Tools: JD AI Optimization (Three-Way Merge arrives in Phase 5) */}
+        {/* Action Tools: Semantic Merge & JD AI Optimization */}
         <div className="flex items-center gap-2">
           <button
-            disabled
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-[#FAF8F5]/60 text-[#121212]/45 border border-[#121212]/30 text-xs font-sans font-bold uppercase tracking-[0.1em] cursor-not-allowed"
-            title="3-Way Semantic Branch Merge is scheduled for Phase 5"
+            type="button"
+            onClick={onOpenMergeModal}
+            disabled={isBusy || branches.length < 2}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#121212] hover:text-[#F4F1EA] text-[#121212] border border-[#121212] text-xs font-sans font-bold uppercase tracking-[0.1em] transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+            title={
+              branches.length < 2
+                ? 'Create at least two branches to run a 3-Way Semantic Merge'
+                : '3-Way Semantic Branch Merge'
+            }
           >
             <GitMerge className="w-3.5 h-3.5" />
             <span>Merge</span>
-            <span className="text-[8px] font-mono uppercase px-1 py-0.2 bg-[#121212]/10 text-[#121212]/60 border border-[#121212]/20">
-              P5
-            </span>
           </button>
 
           <button

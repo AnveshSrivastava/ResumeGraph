@@ -6,7 +6,13 @@ import type {
   ApiCreateCommitRequest,
   ApiCreateCommitResult,
   ApiCreateResumeRequest,
+  ApiDraftRecoveryCommitRequest,
+  ApiDraftRecoveryPreviewRequest,
+  ApiDraftRecoveryPreviewResult,
   ApiExtractedDocument,
+  ApiMergeExecuteRequest,
+  ApiMergePreviewRequest,
+  ApiMergePreviewResult,
   ApiRestoreCommitRequest,
   ApiResumeData,
   ApiResumeHistoryGraph,
@@ -94,6 +100,48 @@ export function createResumeApi(client: ApiClient = apiClient) {
       return client.get<ApiStructuralDiffResult>(
         `/api/resumes/${encodeURIComponent(resumeId)}/diff?from=${encodeURIComponent(fromCommitId)}&to=${encodeURIComponent(toCommitId)}`,
         { signal: options?.signal }
+      );
+    },
+
+    previewMerge(
+      resumeId: string,
+      request: ApiMergePreviewRequest
+    ): Promise<ApiMergePreviewResult> {
+      return client.post<ApiMergePreviewResult>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/merge/preview`,
+        request
+      );
+    },
+
+    executeMerge(
+      resumeId: string,
+      request: ApiMergeExecuteRequest
+    ): Promise<ApiCreateCommitResult> {
+      return client.post<ApiCreateCommitResult>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/merge`,
+        request
+      );
+    },
+
+    previewDraftRecovery(
+      resumeId: string,
+      branchId: string,
+      request: ApiDraftRecoveryPreviewRequest
+    ): Promise<ApiDraftRecoveryPreviewResult> {
+      return client.post<ApiDraftRecoveryPreviewResult>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/branches/${encodeURIComponent(branchId)}/draft-recovery/preview`,
+        request
+      );
+    },
+
+    commitDraftRecovery(
+      resumeId: string,
+      branchId: string,
+      request: ApiDraftRecoveryCommitRequest
+    ): Promise<ApiCreateCommitResult> {
+      return client.post<ApiCreateCommitResult>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/branches/${encodeURIComponent(branchId)}/draft-recovery/commit`,
+        request
       );
     },
 

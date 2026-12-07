@@ -12,7 +12,11 @@ import {
   createBranchRequestSchema,
   createCommitRequestSchema,
   diffCommitsQuerySchema,
+  draftRecoveryCommitRequestSchema,
+  draftRecoveryPreviewRequestSchema,
   getResumeQuerySchema,
+  mergeExecuteRequestSchema,
+  mergePreviewRequestSchema,
   restoreCommitRequestSchema,
 } from '../schemas/versionControl.schema';
 import { AppError } from '../middlewares/errorHandler';
@@ -283,6 +287,94 @@ export function createResumeController(
         res.status(200).json({
           success: true,
           data: diff,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    previewMergeHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const validated = mergePreviewRequestSchema.parse(req.body);
+        const preview = await resSvc.previewMerge(
+          resumeId,
+          userId,
+          validated.sourceBranchId,
+          validated.targetBranchId,
+          validated.partialResolutions ?? []
+        );
+
+        res.status(200).json({
+          success: true,
+          data: preview,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    executeMergeHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const validated = mergeExecuteRequestSchema.parse(req.body);
+        const result = await resSvc.executeMerge(resumeId, userId, validated);
+
+        res.status(201).json({
+          success: true,
+          data: result,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    previewDraftRecoveryHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const branchId = uuidParamSchema.parse(req.params.branchId);
+        const validated = draftRecoveryPreviewRequestSchema.parse(req.body);
+        const preview = await resSvc.previewDraftRecovery(resumeId, branchId, userId, validated);
+
+        res.status(200).json({
+          success: true,
+          data: preview,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    commitDraftRecoveryHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const branchId = uuidParamSchema.parse(req.params.branchId);
+        const validated = draftRecoveryCommitRequestSchema.parse(req.body);
+        const result = await resSvc.commitDraftRecovery(resumeId, branchId, userId, validated);
+
+        res.status(201).json({
+          success: true,
+          data: result,
         });
       } catch (error) {
         next(error);

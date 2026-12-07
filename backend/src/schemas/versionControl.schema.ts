@@ -54,3 +54,58 @@ export const diffCommitsQuerySchema = z
     to: uuidParamSchema,
   })
   .strict();
+
+export const mergeResolutionSchema = z
+  .object({
+    conflictId: z.string().trim().min(1, 'Conflict ID is required').max(300),
+    choice: z.enum(['source', 'target', 'custom']),
+    customValue: z.unknown().optional(),
+  })
+  .strict();
+
+export const mergePreviewRequestSchema = z
+  .object({
+    sourceBranchId: uuidParamSchema,
+    targetBranchId: uuidParamSchema,
+    partialResolutions: z.array(mergeResolutionSchema).optional(),
+  })
+  .strict()
+  .refine((data) => data.sourceBranchId !== data.targetBranchId, {
+    message: 'Source branch and target branch must be different',
+    path: ['sourceBranchId'],
+  });
+
+export const mergeExecuteRequestSchema = z
+  .object({
+    sourceBranchId: uuidParamSchema,
+    targetBranchId: uuidParamSchema,
+    expectedSourceHeadCommitId: uuidParamSchema,
+    expectedTargetHeadCommitId: uuidParamSchema,
+    message: z.string().trim().min(1).max(500).optional(),
+    resolutions: z.array(mergeResolutionSchema).default([]),
+  })
+  .strict()
+  .refine((data) => data.sourceBranchId !== data.targetBranchId, {
+    message: 'Source branch and target branch must be different',
+    path: ['sourceBranchId'],
+  });
+
+export const draftRecoveryPreviewRequestSchema = z
+  .object({
+    baseCommitId: uuidParamSchema,
+    expectedTargetHeadCommitId: uuidParamSchema,
+    draftData: updateResumeDataInputSchema,
+    partialResolutions: z.array(mergeResolutionSchema).optional(),
+  })
+  .strict();
+
+export const draftRecoveryCommitRequestSchema = z
+  .object({
+    baseCommitId: uuidParamSchema,
+    expectedTargetHeadCommitId: uuidParamSchema,
+    draftData: updateResumeDataInputSchema,
+    message: z.string().trim().min(1, 'Commit message is required').max(500),
+    category: commitCategoryCreateSchema.default('feat'),
+    resolutions: z.array(mergeResolutionSchema).default([]),
+  })
+  .strict();

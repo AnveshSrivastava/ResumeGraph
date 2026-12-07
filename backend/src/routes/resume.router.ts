@@ -51,6 +51,16 @@ export function createResumeRouter(
     '/resumes/:id/branches/:branchId/restore/:commitId',
     controller.restoreCommitHandler
   );
+  resumeRouter.post(
+    '/resumes/:id/branches/:branchId/draft-recovery/preview',
+    controller.previewDraftRecoveryHandler
+  );
+  resumeRouter.post(
+    '/resumes/:id/branches/:branchId/draft-recovery/commit',
+    controller.commitDraftRecoveryHandler
+  );
+  resumeRouter.post('/resumes/:id/merge/preview', controller.previewMergeHandler);
+  resumeRouter.post('/resumes/:id/merge', controller.executeMergeHandler);
   resumeRouter.get('/resumes/:id', controller.getResumeByIdHandler);
   resumeRouter.delete('/resumes/:id', controller.deleteResumeHandler);
 

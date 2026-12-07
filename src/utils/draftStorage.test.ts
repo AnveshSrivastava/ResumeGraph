@@ -58,4 +58,65 @@ describe('draftStorage', () => {
     window.localStorage.setItem(key, '{bad-json');
     expect(loadUnsavedDraft('user-1', 'res-1', 'br-1')).toBeNull();
   });
+
+  it('preserves original baseCommitId and baseSnapshot across edits unless preserveExistingBase is false', () => {
+    const baseSnapshot = {
+      schemaVersion: 2 as const,
+      personalInfo: { fullName: 'Alice Base', headline: 'SWE' },
+      summary: 'Original T_old summary',
+      links: [],
+      experience: [],
+      education: [],
+      projects: [],
+      skillCategories: [],
+      certifications: [],
+      achievements: [],
+      publications: [],
+      customSections: [],
+      sectionOrder: ['summary', 'experience'],
+      visibleSections: { summary: true },
+    };
+
+    // First save records T_old base
+    saveUnsavedDraft(
+      'user-1',
+      'res-1',
+      'br-main',
+      { ...MASTER_RESUME_DATA, summary: { text: 'Edit 1' } },
+      { baseCommitId: 'commit-t-old', baseSnapshot }
+    );
+
+    // Subsequent edit after branch HEAD moved to C_merge attempts to pass new head,
+    // but preserveExistingBase defaults to true so T_old base is NOT overwritten.
+    saveUnsavedDraft(
+      'user-1',
+      'res-1',
+      'br-main',
+      { ...MASTER_RESUME_DATA, summary: { text: 'Edit 2' } },
+      {
+        baseCommitId: 'commit-c-merge',
+        baseSnapshot: { ...baseSnapshot, summary: 'Merged summary' },
+        preserveExistingBase: true,
+      }
+    );
+
+    const preserved = loadUnsavedDraft('user-1', 'res-1', 'br-main');
+    expect(preserved?.resumeData.summary.text).toBe('Edit 2');
+    expect(preserved?.baseCommitId).toBe('commit-t-old');
+    expect(preserved?.baseSnapshot?.summary).toBe('Original T_old summary');
+
+    // Explicit migration onto a forked branch resets baseCommitId cleanly when preserveExistingBase: false
+    saveUnsavedDraft(
+      'user-1',
+      'res-1',
+      'br-fork',
+      { ...MASTER_RESUME_DATA, summary: { text: 'Edit 2' } },
+      {
+        baseCommitId: 'commit-t-old',
+        baseSnapshot,
+        preserveExistingBase: false,
+      }
+    );
+    expect(loadUnsavedDraft('user-1', 'res-1', 'br-fork')?.baseCommitId).toBe('commit-t-old');
+  });
 });

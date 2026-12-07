@@ -486,3 +486,101 @@ export interface ApiStructuralDiffResult {
     semanticShiftScore: number;
   };
 }
+
+export type ApiMergeConflictType =
+  | 'summary_divergence'
+  | 'contradictory_field'
+  | 'ordered_list_conflict'
+  | 'modify_delete_conflict'
+  | 'ordering_conflict'
+  | 'visibility_conflict';
+
+export type ApiMergeConflictValueKind =
+  | 'required_string'
+  | 'optional_string'
+  | 'boolean'
+  | 'string_array'
+  | 'ordered_id_array'
+  | 'entity_object';
+
+export interface ApiMergeAutoAction {
+  sectionKey: string;
+  entityId: string;
+  title: string;
+  action: 'added_from_source' | 'kept_from_target' | 'removed_from_source' | 'non_conflicting_update';
+  detail: string;
+}
+
+export interface ApiMergeConflictDescriptor {
+  id: string;
+  sectionKey: string;
+  entityId: string;
+  fieldPath: string;
+  title: string;
+  type: ApiMergeConflictType;
+  valueKind: ApiMergeConflictValueKind;
+  entitySchemaKey?: string;
+  allowedIds?: string[];
+  description: string;
+  baseValue: unknown;
+  sourceValue: unknown;
+  targetValue: unknown;
+}
+
+export interface ApiMergeResolution {
+  conflictId: string;
+  choice: 'source' | 'target' | 'custom';
+  customValue?: unknown;
+}
+
+export interface ApiMergePreviewRequest {
+  sourceBranchId: string;
+  targetBranchId: string;
+  partialResolutions?: ApiMergeResolution[];
+}
+
+export interface ApiMergePreviewResult {
+  status: 'already_up_to_date' | 'clean' | 'conflicts';
+  isFastForwardEligible: boolean;
+  lcaCommit: ApiCommitSummary;
+  sourceBranch: ApiBranchEntity;
+  targetBranch: ApiBranchEntity;
+  sourceHeadCommitId: string;
+  targetHeadCommitId: string;
+  autoMergedEntities: ApiMergeAutoAction[];
+  conflicts: ApiMergeConflictDescriptor[];
+}
+
+export interface ApiMergeExecuteRequest {
+  sourceBranchId: string;
+  targetBranchId: string;
+  expectedSourceHeadCommitId: string;
+  expectedTargetHeadCommitId: string;
+  message?: string;
+  resolutions: ApiMergeResolution[];
+}
+
+export interface ApiDraftRecoveryPreviewRequest {
+  baseCommitId: string;
+  expectedTargetHeadCommitId: string;
+  draftData: ApiUpdateResumeDataInput;
+  partialResolutions?: ApiMergeResolution[];
+}
+
+export interface ApiDraftRecoveryPreviewResult {
+  status: 'clean' | 'conflicts';
+  baseCommit: ApiCommitSummary;
+  targetBranch: ApiBranchEntity;
+  targetHeadCommitId: string;
+  autoMergedEntities: ApiMergeAutoAction[];
+  conflicts: ApiMergeConflictDescriptor[];
+}
+
+export interface ApiDraftRecoveryCommitRequest {
+  baseCommitId: string;
+  expectedTargetHeadCommitId: string;
+  draftData: ApiUpdateResumeDataInput;
+  message: string;
+  category: 'feat' | 'fix' | 'refactor' | 'ai-opt';
+  resolutions: ApiMergeResolution[];
+}

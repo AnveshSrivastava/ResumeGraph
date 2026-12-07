@@ -666,4 +666,444 @@ describe('Protected App Integration Workflow', () => {
     fireEvent.click(screen.getByText('main'));
     await waitFor(() => expect(screen.getByDisplayValue('Remote C2 summary')).toBeInTheDocument());
   });
+
+  it('runs SemanticMergeModal conflict resolution, handles 409 AMBIGUOUS_MERGE_BASE & 409 STALE_HEAD, and renders 2-parent merge commit in VersionTreeModal', async () => {
+    const aliceId = 'user-alice-p5-merge';
+    const resumeId = 'res-p5-merge';
+    const mainBranchId = 'branch-main-p5';
+    const featBranchId = 'branch-feat-p5';
+
+    const mainHeadId = 'commit-main-2222';
+    const featHeadId = 'commit-feat-3333';
+    const mergeCommitId = 'commit-merge-4444';
+
+    const initialGraph = makeGraph(aliceId, resumeId, mainBranchId, 'Alice Merge', 'Main summary');
+    initialGraph.branches = [
+      { ...initialGraph.branches[0], headCommitId: mainHeadId },
+      {
+        id: featBranchId,
+        resumeId,
+        name: 'ml-role',
+        displayName: 'ML Role',
+        color: '#264634',
+        description: 'ML tailored resume',
+        headCommitId: featHeadId,
+        isDefault: false,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T01:00:00.000Z',
+      },
+    ];
+    initialGraph.activeBranch = initialGraph.branches[0];
+    initialGraph.headCommit.id = mainHeadId;
+
+    const mergedGraph: ApiResumeWithGraph = {
+      ...initialGraph,
+      branches: [
+        { ...initialGraph.branches[0], headCommitId: mergeCommitId },
+        initialGraph.branches[1],
+      ],
+      activeBranch: { ...initialGraph.branches[0], headCommitId: mergeCommitId },
+      headCommit: {
+        ...initialGraph.headCommit,
+        id: mergeCommitId,
+        parentCommitIds: [mainHeadId, featHeadId],
+        message: "Merge branch 'ml-role' into 'main'",
+        category: 'merge',
+        snapshot: {
+          ...initialGraph.headCommit.snapshot,
+          summary: 'Custom combined summary',
+        },
+      },
+    };
+
+    vi.spyOn(authApi, 'me').mockResolvedValue({
+      user: { id: aliceId, email: 'alice@resumeflow.dev', fullName: 'Alice' },
+      csrfToken: 'csrf-alice',
+      expiresAt: '2026-12-31T00:00:00.000Z',
+    });
+    vi.spyOn(resumeApi, 'listResumes').mockResolvedValue([initialGraph.resume]);
+    vi.spyOn(resumeApi, 'getResume')
+      .mockResolvedValueOnce(initialGraph)
+      .mockResolvedValueOnce(initialGraph)
+      .mockResolvedValueOnce(mergedGraph);
+    vi.spyOn(resumeApi, 'getHistory')
+      .mockResolvedValueOnce({
+        resume: initialGraph.resume,
+        branches: initialGraph.branches,
+        rootCommitId: 'commit-1111',
+        commits: [
+          {
+            id: mainHeadId,
+            resumeId,
+            branchId: mainBranchId,
+            parentCommitIds: ['commit-1111'],
+            message: 'Main update',
+            category: 'feat',
+            schemaVersion: 2,
+            entityCounts: { experience: 0, projects: 0, skills: 0, education: 0 },
+            createdAt: '2026-12-01T00:10:00.000Z',
+          },
+          {
+            id: featHeadId,
+            resumeId,
+            branchId: featBranchId,
+            parentCommitIds: ['commit-1111'],
+            message: 'ML update',
+            category: 'feat',
+            schemaVersion: 2,
+            entityCounts: { experience: 0, projects: 0, skills: 0, education: 0 },
+            createdAt: '2026-12-01T00:20:00.000Z',
+          },
+        ],
+      })
+      .mockResolvedValue({
+        resume: mergedGraph.resume,
+        branches: mergedGraph.branches,
+        rootCommitId: 'commit-1111',
+        commits: [
+          {
+            id: mergeCommitId,
+            resumeId,
+            branchId: mainBranchId,
+            parentCommitIds: [mainHeadId, featHeadId],
+            message: "Merge branch 'ml-role' into 'main'",
+            category: 'merge',
+            schemaVersion: 2,
+            entityCounts: { experience: 0, projects: 0, skills: 0, education: 0 },
+            createdAt: '2026-12-01T02:00:00.000Z',
+          },
+          {
+            id: mainHeadId,
+            resumeId,
+            branchId: mainBranchId,
+            parentCommitIds: ['commit-1111'],
+            message: 'Main update',
+            category: 'feat',
+            schemaVersion: 2,
+            entityCounts: { experience: 0, projects: 0, skills: 0, education: 0 },
+            createdAt: '2026-12-01T00:10:00.000Z',
+          },
+        ],
+      });
+
+    const lcaCommitSummary = {
+      id: 'commit-1111',
+      resumeId,
+      branchId: mainBranchId,
+      parentCommitIds: [],
+      message: 'Initial commit',
+      category: 'initial' as const,
+      schemaVersion: 2,
+      entityCounts: { experience: 0, projects: 0, skills: 0, education: 0 },
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+
+    const previewSpy = vi
+      .spyOn(resumeApi, 'previewMerge')
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          'AMBIGUOUS_MERGE_BASE',
+          'Criss-cross DAG detected: 2 incomparable common ancestors.',
+          { maximalCommonAncestors: ['commit-a111', 'commit-b222'] }
+        )
+      )
+      .mockResolvedValueOnce({
+        status: 'conflicts',
+        isFastForwardEligible: false,
+        lcaCommit: lcaCommitSummary,
+        sourceBranch: initialGraph.branches[1],
+        targetBranch: initialGraph.branches[0],
+        sourceHeadCommitId: featHeadId,
+        targetHeadCommitId: mainHeadId,
+        autoMergedEntities: [],
+        conflicts: [
+          {
+            id: 'scalar:summary',
+            sectionKey: 'summary',
+            entityId: 'summary',
+            fieldPath: 'summary',
+            title: 'Summary',
+            type: 'summary_divergence',
+            valueKind: 'required_string',
+            description: 'Both branches modified Summary differently.',
+            baseValue: 'Base summary',
+            targetValue: 'Main summary',
+            sourceValue: 'ML summary',
+          },
+        ],
+      });
+
+    const executeSpy = vi
+      .spyOn(resumeApi, 'executeMerge')
+      .mockRejectedValueOnce(
+        new ApiError(409, 'STALE_HEAD', 'Branch heads moved concurrently.', {
+          expectedTargetHeadCommitId: mainHeadId,
+          actualTargetHeadCommitId: 'commit-main-new',
+        })
+      )
+      .mockResolvedValueOnce({
+        commit: mergedGraph.headCommit,
+        branch: mergedGraph.activeBranch,
+      });
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText(/SYNCED WITH POSTGRESQL/i)).toBeInTheDocument());
+
+    // Open Merge Studio
+    fireEvent.click(screen.getByRole('button', { name: /^Merge$/i }));
+
+    // 1st preview hits 409 AMBIGUOUS_MERGE_BASE
+    await waitFor(() =>
+      expect(
+        screen.getByText(/409 AMBIGUOUS_MERGE_BASE — Criss-Cross History Detected/i)
+      ).toBeInTheDocument()
+    );
+    expect(screen.getByText(/commit-a/)).toBeInTheDocument();
+
+    // Recompute preview -> loads conflict
+    fireEvent.click(screen.getByRole('button', { name: /Recompute Preview/i }));
+    await waitFor(() =>
+      expect(screen.getByText(/Conflicting Changes Requiring Resolution \(1\)/i)).toBeInTheDocument()
+    );
+
+    // Resolve scalar conflict via Custom Resolution
+    fireEvent.click(screen.getByRole('button', { name: /Custom Resolution/i }));
+    const customInput = screen.getByDisplayValue('Main summary');
+    fireEvent.change(customInput, { target: { value: 'Custom combined summary' } });
+
+    // Submit -> 409 STALE_HEAD
+    fireEvent.click(screen.getByRole('button', { name: /Commit 3-Way Merge/i }));
+    await waitFor(() =>
+      expect(
+        screen.getByText(/409 STALE_HEAD — Branch Head Advanced During Merge/i)
+      ).toBeInTheDocument()
+    );
+
+    // Prepare mock for reload preview
+    previewSpy.mockResolvedValueOnce({
+      status: 'conflicts',
+      isFastForwardEligible: false,
+      lcaCommit: lcaCommitSummary,
+      sourceBranch: initialGraph.branches[1],
+      targetBranch: initialGraph.branches[0],
+      sourceHeadCommitId: featHeadId,
+      targetHeadCommitId: mainHeadId,
+      autoMergedEntities: [],
+      conflicts: [
+        {
+          id: 'scalar:summary',
+          sectionKey: 'summary',
+          entityId: 'summary',
+          fieldPath: 'summary',
+          title: 'Summary',
+          type: 'summary_divergence',
+          valueKind: 'required_string',
+          description: 'Both branches modified Summary differently.',
+          baseValue: 'Base summary',
+          targetValue: 'Main summary',
+          sourceValue: 'ML summary',
+        },
+      ],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Reload Branch Heads & Recompute Preview/i }));
+    await waitFor(() =>
+      expect(screen.getByText(/Conflicting Changes Requiring Resolution \(1\)/i)).toBeInTheDocument()
+    );
+
+    // Submit again -> succeeds (custom input preserves user's typed text across reload!)
+    fireEvent.click(screen.getByRole('button', { name: /Custom Resolution/i }));
+    fireEvent.change(screen.getByLabelText(/Custom Value/i), {
+      target: { value: 'Custom combined summary' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Commit 3-Way Merge/i }));
+
+    await waitFor(() =>
+      expect(executeSpy).toHaveBeenLastCalledWith(
+        resumeId,
+        expect.objectContaining({
+          sourceBranchId: featBranchId,
+          targetBranchId: mainBranchId,
+          expectedSourceHeadCommitId: featHeadId,
+          expectedTargetHeadCommitId: mainHeadId,
+          resolutions: [
+            {
+              conflictId: 'scalar:summary',
+              choice: 'custom',
+              customValue: 'Custom combined summary',
+            },
+          ],
+        })
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Summary/i }));
+    await waitFor(() => expect(screen.getByDisplayValue('Custom combined summary')).toBeInTheDocument());
+
+    // Open VersionTreeModal and verify 2-parent merge commit badge and parent labels render
+    fireEvent.click(screen.getByTitle(/Open Version History Graph/i));
+    await waitFor(() => expect(screen.getByText(/Resume Version Control Graph/i)).toBeInTheDocument());
+    expect(screen.getByText('merge')).toBeInTheDocument();
+    expect(screen.getAllByText(/Merge Parents:/i).length).toBeGreaterThan(0);
+  });
+
+  it('detects Outdated Draft Base (T_old != C_merge), reconciles via 3-way DraftRecoveryModal without clearing draft on failure, and clears only on 201', async () => {
+    const aliceId = 'user-alice-p5-recovery';
+    const resumeId = 'res-p5-recovery';
+    const mainBranchId = 'branch-main-rec';
+    const tOldId = 'commit-told-1111';
+    const cMergeId = 'commit-merge-9999';
+    const recoveredCommitId = 'commit-rec-5555';
+
+    const cMergeGraph = makeGraph(aliceId, resumeId, mainBranchId, 'Alice Recovery', 'Merged target summary');
+    cMergeGraph.branches[0].headCommitId = cMergeId;
+    cMergeGraph.activeBranch.headCommitId = cMergeId;
+    cMergeGraph.headCommit.id = cMergeId;
+    cMergeGraph.headCommit.parentCommitIds = [tOldId, 'commit-feat-2222'];
+    cMergeGraph.headCommit.category = 'merge';
+
+    const recoveredGraph: ApiResumeWithGraph = {
+      ...cMergeGraph,
+      branches: [{ ...cMergeGraph.branches[0], headCommitId: recoveredCommitId }],
+      activeBranch: { ...cMergeGraph.activeBranch, headCommitId: recoveredCommitId },
+      headCommit: {
+        ...cMergeGraph.headCommit,
+        id: recoveredCommitId,
+        parentCommitIds: [cMergeId],
+        category: 'fix',
+        snapshot: {
+          ...cMergeGraph.headCommit.snapshot,
+          summary: 'Reconciled summary keeping merged context + draft',
+        },
+      },
+    };
+
+    const tOldSnapshot = {
+      ...cMergeGraph.headCommit.snapshot,
+      summary: 'Old base T_old summary',
+    };
+
+    // Seed localStorage draft whose baseCommitId is T_old while PostgreSQL HEAD is now C_merge
+    saveUnsavedDraft(
+      aliceId,
+      resumeId,
+      mainBranchId,
+      {
+        ...MASTER_RESUME_DATA,
+        summary: { text: 'My unsaved draft summary from T_old' },
+      },
+      {
+        baseCommitId: tOldId,
+        baseSnapshot: tOldSnapshot,
+        preserveExistingBase: false,
+      }
+    );
+
+    vi.spyOn(authApi, 'me').mockResolvedValue({
+      user: { id: aliceId, email: 'alice@resumeflow.dev', fullName: 'Alice' },
+      csrfToken: 'csrf-alice',
+      expiresAt: '2026-12-31T00:00:00.000Z',
+    });
+    vi.spyOn(resumeApi, 'listResumes').mockResolvedValue([cMergeGraph.resume]);
+    vi.spyOn(resumeApi, 'getResume')
+      .mockResolvedValueOnce(cMergeGraph)
+      .mockResolvedValueOnce(recoveredGraph);
+    vi.spyOn(resumeApi, 'getHistory').mockResolvedValue({
+      resume: cMergeGraph.resume,
+      branches: cMergeGraph.branches,
+      rootCommitId: tOldId,
+      commits: [],
+    });
+
+    vi.spyOn(resumeApi, 'previewDraftRecovery').mockResolvedValueOnce({
+      status: 'conflicts',
+      baseCommit: {
+        id: tOldId,
+        resumeId,
+        branchId: mainBranchId,
+        parentCommitIds: [],
+        message: 'T_old base commit',
+        category: 'initial',
+        schemaVersion: 2,
+        entityCounts: { experience: 0, projects: 0, skills: 0, education: 0 },
+        createdAt: '2026-12-01T00:00:00.000Z',
+      },
+      targetBranch: cMergeGraph.activeBranch,
+      targetHeadCommitId: cMergeId,
+      autoMergedEntities: [],
+      conflicts: [
+        {
+          id: 'scalar:summary',
+          sectionKey: 'summary',
+          entityId: 'summary',
+          fieldPath: 'summary',
+          title: 'Summary',
+          type: 'summary_divergence',
+          valueKind: 'required_string',
+          description: 'Draft summary conflicts with merged target summary.',
+          baseValue: 'Old base T_old summary',
+          targetValue: 'Merged target summary',
+          sourceValue: 'My unsaved draft summary from T_old',
+        },
+      ],
+    });
+
+    const commitRecoverySpy = vi
+      .spyOn(resumeApi, 'commitDraftRecovery')
+      .mockRejectedValueOnce(new ApiError(500, 'SERVER_ERROR', 'Transient failure'))
+      .mockResolvedValueOnce({
+        commit: recoveredGraph.headCommit,
+        branch: recoveredGraph.activeBranch,
+      });
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    );
+
+    // Status bar MUST flag OUTDATED DRAFT BASE (not normal synced or normal commit)
+    await waitFor(() =>
+      expect(screen.getByText(/OUTDATED DRAFT BASE/i)).toBeInTheDocument()
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Summary/i }));
+    expect(screen.getByDisplayValue('My unsaved draft summary from T_old')).toBeInTheDocument();
+
+    // Open 3-Way DraftRecoveryModal
+    fireEvent.click(screen.getByRole('button', { name: /Reconcile & Commit \(3-Way\)/i }));
+    await waitFor(() =>
+      expect(screen.getByText(/Reconcile Outdated Draft onto main/i)).toBeInTheDocument()
+    );
+
+    // Choose Custom Edit for summary conflict
+    fireEvent.click(screen.getByRole('button', { name: /Custom Edit/i }));
+    fireEvent.change(screen.getByDisplayValue('Merged target summary'), {
+      target: { value: 'Reconciled summary keeping merged context + draft' },
+    });
+
+    // 1st submit fails -> draft MUST remain intact in localStorage!
+    fireEvent.click(screen.getByRole('button', { name: /Commit Reconciled Draft/i }));
+    await waitFor(() => expect(screen.getByText('Transient failure')).toBeInTheDocument());
+    expect(
+      window.localStorage.getItem(buildDraftStorageKey(aliceId, resumeId, mainBranchId))
+    ).not.toBeNull();
+
+    // 2nd submit succeeds -> clears draft and updates editor to reconciled HEAD
+    fireEvent.click(screen.getByRole('button', { name: /Commit Reconciled Draft/i }));
+    await waitFor(() => expect(commitRecoverySpy).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(
+        screen.getByDisplayValue('Reconciled summary keeping merged context + draft')
+      ).toBeInTheDocument()
+    );
+    expect(
+      window.localStorage.getItem(buildDraftStorageKey(aliceId, resumeId, mainBranchId))
+    ).toBeNull();
+  });
 });

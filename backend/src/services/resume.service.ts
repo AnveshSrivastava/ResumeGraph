@@ -1,4 +1,4 @@
-import { eq, and, isNull, desc, asc } from 'drizzle-orm';
+import { eq, and, isNull, desc, asc, inArray } from 'drizzle-orm';
 import { db } from '../config/db';
 import { resumes, branches, commits, commitParents } from '../db/schema';
 import {
@@ -10,6 +10,12 @@ import {
   CreateCommitInput,
   CreateCommitResult,
   CreateResumeDataInput,
+  DraftRecoveryCommitInput,
+  DraftRecoveryPreviewInput,
+  DraftRecoveryPreviewResult,
+  MergeExecuteInput,
+  MergePreviewResult,
+  MergeResolution,
   RestoreCommitInput,
   ResumeData,
   ResumeHistoryGraph,
@@ -19,8 +25,10 @@ import {
   UpdateResumeDataInput,
 } from '../types/resume';
 import { DiffService, diffService as defaultDiffService } from './diff.service';
+import { MergeService, mergeService as defaultMergeService } from './merge.service';
 import {
   assignResumeDataIds,
+  createDeterministicUuidFactory,
   normalizeResumeDataForUpdate,
   resumeDataSchema,
   uuidParamSchema,
@@ -86,6 +94,30 @@ function toCommitEntity(row: typeof commits.$inferSelect, parentCommitIds: strin
     category: row.category as CommitCategory,
     schemaVersion: row.schemaVersion,
     snapshot: row.snapshot as ResumeData,
+    createdAt: row.createdAt,
+  };
+}
+
+function toCommitSummary(row: typeof commits.$inferSelect, parentCommitIds: string[]): CommitSummary {
+  const snap = row.snapshot as ResumeData;
+  const skillCount = (snap.skillCategories ?? []).reduce(
+    (acc, cat) => acc + (cat.skills?.length ?? 0),
+    0
+  );
+  return {
+    id: row.id,
+    resumeId: row.resumeId,
+    branchId: row.branchId,
+    parentCommitIds,
+    message: row.message,
+    category: row.category as CommitCategory,
+    schemaVersion: row.schemaVersion,
+    entityCounts: {
+      experience: snap.experience?.length ?? 0,
+      projects: snap.projects?.length ?? 0,
+      skills: skillCount,
+      education: snap.education?.length ?? 0,
+    },
     createdAt: row.createdAt,
   };
 }
@@ -744,6 +776,506 @@ export class ResumeService {
       toCommitId: toRow.id,
       fromBranchName: (fromRow.branchId && branchMap.get(fromRow.branchId)) || 'detached',
       toBranchName: (toRow.branchId && branchMap.get(toRow.branchId)) || 'detached',
+    });
+  }
+
+  private async loadDagMetadata(
+    executor: typeof this.database | Parameters<Parameters<typeof db.transaction>[0]>[0],
+    resumeId: string
+  ) {
+    const [commitRows, parentRows] = await Promise.all([
+      executor.select().from(commits).where(eq(commits.resumeId, resumeId)),
+      executor
+        .select()
+        .from(commitParents)
+        .where(eq(commitParents.resumeId, resumeId))
+        .orderBy(asc(commitParents.position)),
+    ]);
+
+    const commitById = new Map(commitRows.map((c) => [c.id, c]));
+    const parentsByCommit = new Map<string, string[]>();
+    for (const p of parentRows) {
+      const existing = parentsByCommit.get(p.commitId);
+      if (existing) {
+        existing.push(p.parentCommitId);
+      } else {
+        parentsByCommit.set(p.commitId, [p.parentCommitId]);
+      }
+    }
+
+    return { commitById, parentsByCommit };
+  }
+
+  /**
+   * Computes an advisory 3-way merge preview using exact maximal common ancestor (LCA) discovery.
+   */
+  async previewMerge(
+    resumeId: string,
+    userId: string,
+    sourceBranchId: string,
+    targetBranchId: string,
+    partialResolutions: MergeResolution[] = [],
+    mergeSvc: MergeService = defaultMergeService
+  ): Promise<MergePreviewResult> {
+    assertValidUuid(resumeId, 'resumeId');
+    assertValidUuid(userId, 'userId');
+    assertValidUuid(sourceBranchId, 'sourceBranchId');
+    assertValidUuid(targetBranchId, 'targetBranchId');
+    if (sourceBranchId === targetBranchId) {
+      throw new AppError('Source and target branches must be different', 400);
+    }
+
+    const [record] = await this.database
+      .select()
+      .from(resumes)
+      .where(and(eq(resumes.id, resumeId), eq(resumes.userId, userId), isNull(resumes.deletedAt)))
+      .limit(1);
+
+    if (!record) {
+      throw new AppError(`Resume not found with id: ${resumeId}`, 404);
+    }
+
+    const branchRows = await this.database
+      .select()
+      .from(branches)
+      .where(and(eq(branches.resumeId, resumeId), inArray(branches.id, [sourceBranchId, targetBranchId])));
+
+    const sourceBranch = branchRows.find((b) => b.id === sourceBranchId);
+    const targetBranch = branchRows.find((b) => b.id === targetBranchId);
+    if (!sourceBranch || !targetBranch || !sourceBranch.headCommitId || !targetBranch.headCommitId) {
+      throw new AppError('Source or target branch not found on this resume', 404, undefined, 'BRANCH_NOT_FOUND');
+    }
+
+    const { commitById, parentsByCommit } = await this.loadDagMetadata(this.database, resumeId);
+    const baseInfo = mergeSvc.findMergeBase(
+      sourceBranch.headCommitId,
+      targetBranch.headCommitId,
+      parentsByCommit
+    );
+
+    const baseRow = commitById.get(baseInfo.lcaCommitId);
+    const sourceRow = commitById.get(sourceBranch.headCommitId);
+    const targetRow = commitById.get(targetBranch.headCommitId);
+    if (!baseRow || !sourceRow || !targetRow) {
+      throw new AppError('Commit history reference missing', 500);
+    }
+
+    const lcaSummary = toCommitSummary(baseRow, parentsByCommit.get(baseRow.id) ?? []);
+
+    if (baseInfo.alreadyUpToDate) {
+      return {
+        status: 'already_up_to_date',
+        isFastForwardEligible: false,
+        lcaCommit: lcaSummary,
+        sourceBranch: toBranchEntity(sourceBranch),
+        targetBranch: toBranchEntity(targetBranch),
+        sourceHeadCommitId: sourceBranch.headCommitId,
+        targetHeadCommitId: targetBranch.headCommitId,
+        autoMergedEntities: [],
+        conflicts: [],
+      };
+    }
+
+    const computed = mergeSvc.computeAndMaterialize(
+      baseRow.snapshot as ResumeData,
+      sourceRow.snapshot as ResumeData,
+      targetRow.snapshot as ResumeData,
+      partialResolutions,
+      { requireCompleteResolutions: false }
+    );
+
+    return {
+      status: computed.conflicts.length > 0 ? 'conflicts' : 'clean',
+      isFastForwardEligible: baseInfo.isFastForwardEligible,
+      lcaCommit: lcaSummary,
+      sourceBranch: toBranchEntity(sourceBranch),
+      targetBranch: toBranchEntity(targetBranch),
+      sourceHeadCommitId: sourceBranch.headCommitId,
+      targetHeadCommitId: targetBranch.headCommitId,
+      autoMergedEntities: computed.autoMergedEntities,
+      conflicts: computed.conflicts,
+    };
+  }
+
+  /**
+   * Executes an atomic 3-way merge creating an explicit 2-parent merge commit on `targetBranch`.
+   * Locks both branches in deterministic ascending UUID order to eliminate deadlocks.
+   */
+  async executeMerge(
+    resumeId: string,
+    userId: string,
+    input: MergeExecuteInput,
+    mergeSvc: MergeService = defaultMergeService
+  ): Promise<CreateCommitResult> {
+    assertValidUuid(resumeId, 'resumeId');
+    assertValidUuid(userId, 'userId');
+    assertValidUuid(input.sourceBranchId, 'sourceBranchId');
+    assertValidUuid(input.targetBranchId, 'targetBranchId');
+    assertValidUuid(input.expectedSourceHeadCommitId, 'expectedSourceHeadCommitId');
+    assertValidUuid(input.expectedTargetHeadCommitId, 'expectedTargetHeadCommitId');
+    if (input.sourceBranchId === input.targetBranchId) {
+      throw new AppError('Source and target branches must be different', 400);
+    }
+
+    const sortedBranchIds = [input.sourceBranchId, input.targetBranchId].sort();
+
+    return this.database.transaction(async (tx) => {
+      const [record] = await tx
+        .select()
+        .from(resumes)
+        .where(and(eq(resumes.id, resumeId), eq(resumes.userId, userId), isNull(resumes.deletedAt)))
+        .limit(1);
+
+      if (!record) {
+        throw new AppError(`Resume not found with id: ${resumeId}`, 404);
+      }
+
+      // Deterministic ascending lock order prevents deadlocks across concurrent A->B & B->A merges
+      const lockedBranches = await tx
+        .select()
+        .from(branches)
+        .where(and(eq(branches.resumeId, resumeId), inArray(branches.id, sortedBranchIds)))
+        .orderBy(asc(branches.id))
+        .for('update');
+
+      const sourceBranch = lockedBranches.find((b) => b.id === input.sourceBranchId);
+      const targetBranch = lockedBranches.find((b) => b.id === input.targetBranchId);
+      if (!sourceBranch || !targetBranch) {
+        throw new AppError('Source or target branch not found on this resume', 404, undefined, 'BRANCH_NOT_FOUND');
+      }
+
+      if (
+        sourceBranch.headCommitId !== input.expectedSourceHeadCommitId ||
+        targetBranch.headCommitId !== input.expectedTargetHeadCommitId
+      ) {
+        throw new AppError(
+          'Source or target branch head has moved since merge preview. Reload heads and recompute.',
+          409,
+          {
+            expectedSourceHeadCommitId: input.expectedSourceHeadCommitId,
+            actualSourceHeadCommitId: sourceBranch.headCommitId,
+            expectedTargetHeadCommitId: input.expectedTargetHeadCommitId,
+            actualTargetHeadCommitId: targetBranch.headCommitId,
+          },
+          'STALE_HEAD'
+        );
+      }
+
+      const { commitById, parentsByCommit } = await this.loadDagMetadata(tx, resumeId);
+      const baseInfo = mergeSvc.findMergeBase(
+        input.expectedSourceHeadCommitId,
+        input.expectedTargetHeadCommitId,
+        parentsByCommit
+      );
+
+      if (baseInfo.alreadyUpToDate) {
+        throw new AppError(
+          'Target branch is already up to date with source branch',
+          409,
+          { lcaCommitId: baseInfo.lcaCommitId },
+          'ALREADY_UP_TO_DATE'
+        );
+      }
+
+      const baseRow = commitById.get(baseInfo.lcaCommitId);
+      const sourceRow = commitById.get(input.expectedSourceHeadCommitId);
+      const targetRow = commitById.get(input.expectedTargetHeadCommitId);
+      if (!baseRow || !sourceRow || !targetRow) {
+        throw new AppError('Commit history reference missing', 500);
+      }
+
+      const materialized = mergeSvc.computeAndMaterialize(
+        baseRow.snapshot as ResumeData,
+        sourceRow.snapshot as ResumeData,
+        targetRow.snapshot as ResumeData,
+        input.resolutions,
+        { requireCompleteResolutions: true }
+      );
+
+      const finalSnapshot = resumeDataSchema.parse(materialized.mergedSnapshot);
+      const now = new Date();
+      const message =
+        input.message?.trim() || `Merge branch '${sourceBranch.name}' into '${targetBranch.name}'`;
+
+      const [insertedCommit] = await tx
+        .insert(commits)
+        .values({
+          resumeId,
+          branchId: targetBranch.id,
+          message,
+          category: 'merge',
+          schemaVersion: finalSnapshot.schemaVersion,
+          snapshot: finalSnapshot,
+          createdAt: now,
+        })
+        .returning();
+
+      // Convention: position 0 = target HEAD, position 1 = source HEAD
+      await tx.insert(commitParents).values([
+        {
+          resumeId,
+          commitId: insertedCommit.id,
+          parentCommitId: input.expectedTargetHeadCommitId,
+          position: 0,
+        },
+        {
+          resumeId,
+          commitId: insertedCommit.id,
+          parentCommitId: input.expectedSourceHeadCommitId,
+          position: 1,
+        },
+      ]);
+
+      const updatedTargets = await tx
+        .update(branches)
+        .set({ headCommitId: insertedCommit.id, updatedAt: now })
+        .where(
+          and(
+            eq(branches.id, targetBranch.id),
+            eq(branches.resumeId, resumeId),
+            eq(branches.headCommitId, input.expectedTargetHeadCommitId)
+          )
+        )
+        .returning();
+
+      if (updatedTargets.length !== 1) {
+        throw new AppError('Target branch head was concurrently modified.', 409, undefined, 'STALE_HEAD');
+      }
+
+      await tx.update(resumes).set({ updatedAt: now }).where(eq(resumes.id, resumeId));
+
+      return {
+        branch: toBranchEntity(updatedTargets[0]),
+        commit: toCommitEntity(insertedCommit, [
+          input.expectedTargetHeadCommitId,
+          input.expectedSourceHeadCommitId,
+        ]),
+      };
+    });
+  }
+
+  private async runDraftRecoveryComputation(
+    executor: typeof this.database | Parameters<Parameters<typeof db.transaction>[0]>[0],
+    resumeId: string,
+    branchId: string,
+    userId: string,
+    input: {
+      baseCommitId: string;
+      expectedTargetHeadCommitId: string;
+      draftData: UpdateResumeDataInput;
+      resolutions: MergeResolution[];
+    },
+    requireCompleteResolutions: boolean,
+    lockTargetBranch: boolean,
+    mergeSvc: MergeService
+  ) {
+    const [record] = await executor
+      .select()
+      .from(resumes)
+      .where(and(eq(resumes.id, resumeId), eq(resumes.userId, userId), isNull(resumes.deletedAt)))
+      .limit(1);
+
+    if (!record) {
+      throw new AppError(`Resume not found with id: ${resumeId}`, 404);
+    }
+
+    const branchQuery = executor
+      .select()
+      .from(branches)
+      .where(and(eq(branches.id, branchId), eq(branches.resumeId, resumeId)));
+
+    const [branchRow] = lockTargetBranch
+      ? await branchQuery.for('update').limit(1)
+      : await branchQuery.limit(1);
+
+    if (!branchRow || !branchRow.headCommitId) {
+      throw new AppError(`Branch not found with id: ${branchId}`, 404, undefined, 'BRANCH_NOT_FOUND');
+    }
+
+    if (branchRow.headCommitId !== input.expectedTargetHeadCommitId) {
+      throw new AppError(
+        'Target branch head has moved since recovery began. Refresh and recompute.',
+        409,
+        {
+          expectedHeadCommitId: input.expectedTargetHeadCommitId,
+          actualHeadCommitId: branchRow.headCommitId,
+        },
+        'STALE_HEAD'
+      );
+    }
+
+    const { commitById, parentsByCommit } = await this.loadDagMetadata(executor, resumeId);
+    const baseRow = commitById.get(input.baseCommitId);
+    if (!baseRow) {
+      throw new AppError(
+        `Draft base commit not found on this resume: ${input.baseCommitId}`,
+        404,
+        undefined,
+        'COMMIT_NOT_FOUND'
+      );
+    }
+
+    const targetRow = commitById.get(input.expectedTargetHeadCommitId);
+    if (!targetRow) {
+      throw new AppError('Target head commit not found', 500);
+    }
+
+    if (!mergeSvc.isAncestor(input.baseCommitId, input.expectedTargetHeadCommitId, parentsByCommit)) {
+      throw new AppError(
+        'Draft base commit is not an ancestor of the target branch head.',
+        409,
+        {
+          baseCommitId: input.baseCommitId,
+          targetHeadCommitId: input.expectedTargetHeadCommitId,
+        },
+        'INVALID_DRAFT_BASE'
+      );
+    }
+
+    const idFactory = createDeterministicUuidFactory(`${resumeId}:${branchId}:${input.baseCommitId}`);
+    const normalizedDraft = normalizeResumeDataForUpdate(
+      input.draftData,
+      baseRow.snapshot as ResumeData,
+      idFactory
+    );
+
+    const computed = mergeSvc.computeAndMaterialize(
+      baseRow.snapshot as ResumeData,
+      normalizedDraft,
+      targetRow.snapshot as ResumeData,
+      input.resolutions,
+      { requireCompleteResolutions }
+    );
+
+    return {
+      branchRow,
+      baseRow,
+      parentsByCommit,
+      computed,
+    };
+  }
+
+  /**
+   * Computes an advisory 3-way draft recovery preview: Base = T_old, Current = C_merge, Working = preserved draft.
+   */
+  async previewDraftRecovery(
+    resumeId: string,
+    branchId: string,
+    userId: string,
+    input: DraftRecoveryPreviewInput,
+    mergeSvc: MergeService = defaultMergeService
+  ): Promise<DraftRecoveryPreviewResult> {
+    assertValidUuid(resumeId, 'resumeId');
+    assertValidUuid(branchId, 'branchId');
+    assertValidUuid(userId, 'userId');
+    assertValidUuid(input.baseCommitId, 'baseCommitId');
+    assertValidUuid(input.expectedTargetHeadCommitId, 'expectedTargetHeadCommitId');
+
+    const { branchRow, baseRow, parentsByCommit, computed } =
+      await this.runDraftRecoveryComputation(
+        this.database,
+        resumeId,
+        branchId,
+        userId,
+        {
+          baseCommitId: input.baseCommitId,
+          expectedTargetHeadCommitId: input.expectedTargetHeadCommitId,
+          draftData: input.draftData,
+          resolutions: input.partialResolutions ?? [],
+        },
+        false,
+        false,
+        mergeSvc
+      );
+
+    return {
+      status: computed.conflicts.length > 0 ? 'conflicts' : 'clean',
+      baseCommit: toCommitSummary(baseRow, parentsByCommit.get(baseRow.id) ?? []),
+      targetBranch: toBranchEntity(branchRow),
+      targetHeadCommitId: input.expectedTargetHeadCommitId,
+      autoMergedEntities: computed.autoMergedEntities,
+      conflicts: computed.conflicts,
+    };
+  }
+
+  /**
+   * Executes 3-way draft recovery inside a locked transaction, committing reconciled changes onto C_merge.
+   */
+  async commitDraftRecovery(
+    resumeId: string,
+    branchId: string,
+    userId: string,
+    input: DraftRecoveryCommitInput,
+    mergeSvc: MergeService = defaultMergeService
+  ): Promise<CreateCommitResult> {
+    assertValidUuid(resumeId, 'resumeId');
+    assertValidUuid(branchId, 'branchId');
+    assertValidUuid(userId, 'userId');
+    assertValidUuid(input.baseCommitId, 'baseCommitId');
+    assertValidUuid(input.expectedTargetHeadCommitId, 'expectedTargetHeadCommitId');
+
+    return this.database.transaction(async (tx) => {
+      const { computed } = await this.runDraftRecoveryComputation(
+        tx,
+        resumeId,
+        branchId,
+        userId,
+        {
+          baseCommitId: input.baseCommitId,
+          expectedTargetHeadCommitId: input.expectedTargetHeadCommitId,
+          draftData: input.draftData,
+          resolutions: input.resolutions,
+        },
+        true,
+        true,
+        mergeSvc
+      );
+
+      const finalSnapshot = resumeDataSchema.parse(computed.mergedSnapshot);
+      const now = new Date();
+
+      const [insertedCommit] = await tx
+        .insert(commits)
+        .values({
+          resumeId,
+          branchId,
+          message: input.message,
+          category: input.category,
+          schemaVersion: finalSnapshot.schemaVersion,
+          snapshot: finalSnapshot,
+          createdAt: now,
+        })
+        .returning();
+
+      await tx.insert(commitParents).values({
+        resumeId,
+        commitId: insertedCommit.id,
+        parentCommitId: input.expectedTargetHeadCommitId,
+        position: 0,
+      });
+
+      const updatedBranches = await tx
+        .update(branches)
+        .set({ headCommitId: insertedCommit.id, updatedAt: now })
+        .where(
+          and(
+            eq(branches.id, branchId),
+            eq(branches.resumeId, resumeId),
+            eq(branches.headCommitId, input.expectedTargetHeadCommitId)
+          )
+        )
+        .returning();
+
+      if (updatedBranches.length !== 1) {
+        throw new AppError('Target branch head was concurrently modified.', 409, undefined, 'STALE_HEAD');
+      }
+
+      await tx.update(resumes).set({ updatedAt: now }).where(eq(resumes.id, resumeId));
+
+      return {
+        branch: toBranchEntity(updatedBranches[0]),
+        commit: toCommitEntity(insertedCommit, [input.expectedTargetHeadCommitId]),
+      };
     });
   }
 

@@ -394,3 +394,110 @@ export interface StructuralDiffResult {
     semanticShiftScore: number;
   };
 }
+
+export type MergeConflictType =
+  | 'summary_divergence'
+  | 'contradictory_field'
+  | 'ordered_list_conflict'
+  | 'modify_delete_conflict'
+  | 'ordering_conflict'
+  | 'visibility_conflict';
+
+export type MergeConflictValueKind =
+  | 'required_string'
+  | 'optional_string'
+  | 'boolean'
+  | 'string_array'
+  | 'ordered_id_array'
+  | 'entity_object';
+
+export interface MergeAutoAction {
+  sectionKey: string;
+  entityId: string;
+  title: string;
+  action: 'added_from_source' | 'kept_from_target' | 'removed_from_source' | 'non_conflicting_update';
+  detail: string;
+}
+
+export interface MergeConflictDescriptor {
+  id: string;
+  sectionKey: string;
+  entityId: string;
+  fieldPath: string;
+  title: string;
+  type: MergeConflictType;
+  valueKind: MergeConflictValueKind;
+  entitySchemaKey?:
+    | 'links'
+    | 'experience'
+    | 'education'
+    | 'projects'
+    | 'skillCategories'
+    | 'skills'
+    | 'certifications'
+    | 'achievements'
+    | 'publications'
+    | 'customSections'
+    | 'customEntries';
+  allowedIds?: string[];
+  description: string;
+  baseValue: unknown;
+  sourceValue: unknown;
+  targetValue: unknown;
+  candidateOptions?: {
+    label: string;
+    value: unknown;
+  }[];
+}
+
+export interface MergeResolution {
+  conflictId: string;
+  choice: 'source' | 'target' | 'custom';
+  customValue?: unknown;
+}
+
+export interface MergePreviewResult {
+  status: 'already_up_to_date' | 'clean' | 'conflicts';
+  isFastForwardEligible: boolean;
+  lcaCommit: CommitSummary;
+  sourceBranch: BranchEntity;
+  targetBranch: BranchEntity;
+  sourceHeadCommitId: string;
+  targetHeadCommitId: string;
+  autoMergedEntities: MergeAutoAction[];
+  conflicts: MergeConflictDescriptor[];
+}
+
+export interface MergeExecuteInput {
+  sourceBranchId: string;
+  targetBranchId: string;
+  expectedSourceHeadCommitId: string;
+  expectedTargetHeadCommitId: string;
+  message?: string;
+  resolutions: MergeResolution[];
+}
+
+export interface DraftRecoveryPreviewResult {
+  status: 'clean' | 'conflicts';
+  baseCommit: CommitSummary;
+  targetBranch: BranchEntity;
+  targetHeadCommitId: string;
+  autoMergedEntities: MergeAutoAction[];
+  conflicts: MergeConflictDescriptor[];
+}
+
+export interface DraftRecoveryPreviewInput {
+  baseCommitId: string;
+  expectedTargetHeadCommitId: string;
+  draftData: UpdateResumeDataInput;
+  partialResolutions?: MergeResolution[];
+}
+
+export interface DraftRecoveryCommitInput {
+  baseCommitId: string;
+  expectedTargetHeadCommitId: string;
+  draftData: UpdateResumeDataInput;
+  message: string;
+  category: 'feat' | 'fix' | 'refactor' | 'ai-opt';
+  resolutions: MergeResolution[];
+}

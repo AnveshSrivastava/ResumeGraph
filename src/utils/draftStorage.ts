@@ -1,10 +1,19 @@
+import type { ApiResumeData } from '../types/api';
 import type { ResumeData } from '../types/resume';
 
 export const DRAFT_KEY_PREFIX = 'rf_unsaved_draft:';
 
 export interface CachedDraftRecord {
   savedAt: string;
+  baseCommitId?: string;
+  baseSnapshot?: ApiResumeData;
   resumeData: ResumeData;
+}
+
+export interface SaveDraftOptions {
+  baseCommitId?: string;
+  baseSnapshot?: ApiResumeData;
+  preserveExistingBase?: boolean;
 }
 
 function getStorage(storage?: Storage): Storage | null {
@@ -31,14 +40,36 @@ export function saveUnsavedDraft(
   resumeId: string,
   branchId: string,
   resumeData: ResumeData,
-  storage?: Storage
+  storageOrOptions?: Storage | SaveDraftOptions,
+  maybeStorage?: Storage
 ): void {
-  const store = getStorage(storage);
+  const isStorage =
+    storageOrOptions &&
+    typeof (storageOrOptions as Storage).getItem === 'function' &&
+    typeof (storageOrOptions as Storage).setItem === 'function';
+
+  const options: SaveDraftOptions = isStorage
+    ? {}
+    : ((storageOrOptions as SaveDraftOptions | undefined) ?? {});
+  const store = getStorage(isStorage ? (storageOrOptions as Storage) : maybeStorage);
   if (!store) return;
 
   const key = buildDraftStorageKey(userId, resumeId, branchId);
+  let resolvedBaseCommitId = options.baseCommitId;
+  let resolvedBaseSnapshot = options.baseSnapshot;
+
+  if (options.preserveExistingBase !== false) {
+    const existing = loadUnsavedDraft(userId, resumeId, branchId, store);
+    if (existing?.baseCommitId) {
+      resolvedBaseCommitId = existing.baseCommitId;
+      resolvedBaseSnapshot = existing.baseSnapshot ?? resolvedBaseSnapshot;
+    }
+  }
+
   const record: CachedDraftRecord = {
     savedAt: new Date().toISOString(),
+    ...(resolvedBaseCommitId ? { baseCommitId: resolvedBaseCommitId } : {}),
+    ...(resolvedBaseSnapshot ? { baseSnapshot: resolvedBaseSnapshot } : {}),
     resumeData,
   };
   store.setItem(key, JSON.stringify(record));
@@ -101,10 +132,8 @@ export function clearUserDrafts(userId: string, storage?: Storage): number {
       keysToDelete.push(key);
     }
   }
-
   for (const key of keysToDelete) {
     store.removeItem(key);
   }
-
   return keysToDelete.length;
 }

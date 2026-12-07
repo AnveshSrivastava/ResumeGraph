@@ -98,6 +98,12 @@ export const VersionTreeModal: React.FC<VersionTreeModalProps> = ({
             restore
           </span>
         );
+      case 'merge':
+        return (
+          <span className="text-[9px] font-mono uppercase bg-[#1B4965] text-[#F4F1EA] px-1.5 py-0.5 font-bold">
+            merge
+          </span>
+        );
       case 'refactor':
         return (
           <span className="text-[9px] font-mono uppercase bg-[#946B12] text-[#F4F1EA] px-1.5 py-0.5 font-bold">
@@ -238,7 +244,9 @@ export const VersionTreeModal: React.FC<VersionTreeModalProps> = ({
 
                     {version.parentVersionIds.length > 0 && (
                       <p className="text-[10px] font-mono text-[#121212]/60">
-                        Parent: {version.parentVersionIds.map((p) => p.slice(0, 8)).join(', ')}
+                        {version.parentVersionIds.length === 2
+                          ? `Merge Parents: Target ${version.parentVersionIds[0].slice(0, 8)} + Source ${version.parentVersionIds[1].slice(0, 8)}`
+                          : `Parent: ${version.parentVersionIds.map((p) => p.slice(0, 8)).join(', ')}`}
                       </p>
                     )}
                   </div>
@@ -290,12 +298,14 @@ export const VersionTreeModal: React.FC<VersionTreeModalProps> = ({
                     </div>
                     <div>
                       <span className="text-[9px] uppercase font-bold text-[#121212]/60 block">
-                        Parent
+                        {selectedVersion.parentVersionIds.length === 2 ? 'Merge Parents' : 'Parent'}
                       </span>
                       <span className="font-mono text-[#121212]/80 text-[10px]">
-                        {selectedVersion.parentVersionIds.length > 0
-                          ? selectedVersion.parentVersionIds.map((p) => p.slice(0, 8)).join(', ')
-                          : 'Root Snapshot'}
+                        {selectedVersion.parentVersionIds.length === 2
+                          ? `Target ${selectedVersion.parentVersionIds[0].slice(0, 8)} + Merged Source ${selectedVersion.parentVersionIds[1].slice(0, 8)}`
+                          : selectedVersion.parentVersionIds.length > 0
+                            ? selectedVersion.parentVersionIds.map((p) => p.slice(0, 8)).join(', ')
+                            : 'Root Snapshot'}
                       </span>
                     </div>
                     <div>
