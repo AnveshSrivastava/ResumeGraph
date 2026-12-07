@@ -35,11 +35,14 @@ export interface ApiClientConfig {
 }
 
 function resolveDefaultBaseUrl(): string {
-  const configured = import.meta.env.VITE_API_BASE_URL;
+  const metaEnv = (
+    import.meta as unknown as { env?: { VITE_API_BASE_URL?: unknown; DEV?: boolean } }
+  ).env;
+  const configured = metaEnv?.VITE_API_BASE_URL;
   if (typeof configured === 'string') {
     return configured.trim().replace(/\/+$/, '');
   }
-  return import.meta.env.DEV ? 'http://localhost:4000' : '';
+  return metaEnv?.DEV ? 'http://localhost:4000' : '';
 }
 
 export function createApiClient(config: ApiClientConfig = {}) {
@@ -67,7 +70,10 @@ export function createApiClient(config: ApiClientConfig = {}) {
         },
         signal,
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        throw error;
+      }
       throw new ApiError(
         0,
         'NETWORK_ERROR',

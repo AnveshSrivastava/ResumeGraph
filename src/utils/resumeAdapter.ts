@@ -248,7 +248,12 @@ export function toApiCreateResumeInput(uiResume: ResumeData): ApiCreateResumeDat
     }
   };
 
-  pushLink('Website', uiResume.profile.website);
+  const existingWebsiteLink = (uiResume.links ?? []).find((l) => {
+    const lbl = l.label.trim().toLowerCase();
+    return (lbl === 'website' || lbl === 'portfolio') && l.url === optionalTrimmed(uiResume.profile.website);
+  });
+
+  pushLink(existingWebsiteLink?.label ?? 'Website', uiResume.profile.website);
   pushLink('GitHub', uiResume.profile.github);
   pushLink('LinkedIn', uiResume.profile.linkedin);
   for (const custom of uiResume.profile.customLinks ?? []) {

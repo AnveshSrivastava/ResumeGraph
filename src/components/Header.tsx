@@ -354,19 +354,15 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="font-bold">{currentVersion.id.slice(0, 8)}</span>
           </span>
 
-          {/* Save as New Resume (creates an independent resume row in PostgreSQL) */}
+          {/* Save as New Resume (explicit independent entity creation, never commits to active resume) */}
           <button
             disabled={isBusy}
             onClick={onSaveAsNewResume}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-sans font-bold uppercase tracking-[0.1em] border border-[#121212] transition-all shadow-[2px_2px_0px_0px_#121212] cursor-pointer disabled:opacity-60 ${
-              hasUncommittedChanges
-                ? 'bg-[#121212] text-[#F4F1EA] hover:bg-[#2A2A2A] ring-1 ring-[#121212]'
-                : 'bg-[#FAF8F5] hover:bg-[#EAE6DC] text-[#121212]'
-            }`}
-            title="Save current editor snapshot as an independent resume in PostgreSQL"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-sans font-bold uppercase tracking-[0.1em] border border-[#121212] bg-[#FAF8F5] hover:bg-[#EAE6DC] text-[#121212] transition-all shadow-[2px_2px_0px_0px_#121212] cursor-pointer disabled:opacity-60"
+            title="Create an independent new resume in PostgreSQL from current content"
           >
             <Save className="w-3.5 h-3.5" />
-            <span>{hasUncommittedChanges ? 'Save as New Resume *' : 'Save Copy'}</span>
+            <span>Save as New Resume</span>
           </button>
         </div>
 

@@ -169,8 +169,13 @@ describe('Protected App Integration Workflow', () => {
       window.localStorage.getItem(buildDraftStorageKey(aliceId, resumeId, defaultBranchId))
     ).not.toBeNull();
 
-    // Save as independent new resume in PostgreSQL
-    fireEvent.click(screen.getByRole('button', { name: 'Save as New Resume' }));
+    // Open explicit Save as New Independent Resume modal and confirm creation
+    fireEvent.click(screen.getByRole('button', { name: 'Create New Resume from Draft' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(/brand-new, separate resume/i);
+    const titleInput = screen.getByLabelText(/New Resume Title/i);
+    fireEvent.change(titleInput, { target: { value: 'Alice Copy' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Independent Resume/i }));
+
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByText(/SYNCED WITH POSTGRESQL/i)).toBeInTheDocument());
 
@@ -188,6 +193,52 @@ describe('Protected App Integration Workflow', () => {
     await waitFor(() =>
       expect(screen.getByText(/Building Your Personal Resume Engine/i)).toBeInTheDocument()
     );
+  });
+
+  it('keeps unsaved drafts strictly isolated when switching between resumes', async () => {
+    const aliceId = 'user-alice';
+    const graphA = makeGraph(aliceId, 'res-a', 'br-a', 'Resume Alpha', 'Saved Alpha summary');
+    const graphB = makeGraph(aliceId, 'res-b', 'br-b', 'Resume Beta', 'Saved Beta summary');
+
+    vi.spyOn(authApi, 'me').mockResolvedValueOnce({
+      user: { id: aliceId, email: 'alice@example.com', fullName: 'Alice' },
+      csrfToken: 'csrf-alice',
+      expiresAt: '2026-12-31T00:00:00.000Z',
+    });
+    vi.spyOn(resumeApi, 'listResumes').mockResolvedValueOnce([graphA.resume, graphB.resume]);
+    const getSpy = vi
+      .spyOn(resumeApi, 'getResume')
+      .mockResolvedValueOnce(graphA)
+      .mockResolvedValueOnce(graphB)
+      .mockResolvedValueOnce(graphA);
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText(/SYNCED WITH POSTGRESQL/i)).toBeInTheDocument());
+
+    // Edit Resume A summary
+    fireEvent.click(screen.getByRole('button', { name: /Summary/i }));
+    fireEvent.change(screen.getByDisplayValue('Saved Alpha summary'), {
+      target: { value: 'Unsaved Alpha Edit' },
+    });
+    await waitFor(() => expect(screen.getByText(/UNSAVED LOCAL DRAFT/i)).toBeInTheDocument());
+
+    // Switch to Resume B -> must show clean Saved Beta summary and SYNCED status
+    fireEvent.click(screen.getByTitle(/Switch active PostgreSQL resume/i));
+    fireEvent.click(screen.getByText('Resume Beta'));
+    await waitFor(() => expect(screen.getByDisplayValue('Saved Beta summary')).toBeInTheDocument());
+    expect(screen.getByText(/SYNCED WITH POSTGRESQL/i)).toBeInTheDocument();
+
+    // Switch back to Resume A -> restores A's unsaved draft cleanly
+    fireEvent.click(screen.getByTitle(/Switch active PostgreSQL resume/i));
+    fireEvent.click(screen.getByText('Resume Alpha'));
+    await waitFor(() => expect(screen.getByDisplayValue('Unsaved Alpha Edit')).toBeInTheDocument());
+    expect(screen.getByText(/UNSAVED LOCAL DRAFT/i)).toBeInTheDocument();
+    expect(getSpy).toHaveBeenCalledTimes(3);
   });
 
   it('imports PDF/DOCX in onboarding and isolates drafts when Alice logs out and Bob logs in', async () => {

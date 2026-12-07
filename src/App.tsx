@@ -61,6 +61,8 @@ export default function App() {
   const [isJdModalOpen, setIsJdModalOpen] = useState(false);
   const [isResearchModalOpen, setIsResearchModalOpen] = useState(false);
   const [isOnboardingGuideOpen, setIsOnboardingGuideOpen] = useState(false);
+  const [isSaveAsNewModalOpen, setIsSaveAsNewModalOpen] = useState(false);
+  const [newResumeTitle, setNewResumeTitle] = useState('');
 
   const applyGraphToWorkspace = useCallback(
     (graph: ApiResumeWithGraph, currentUserId: string) => {
@@ -232,32 +234,41 @@ export default function App() {
     }
   };
 
-  const handleSaveAsNewResume = async () => {
+  const openSaveAsNewModal = () => {
+    if (!activeGraph) return;
+    const baseTitle = activeGraph.resume.title.replace(/\s*\(Copy.*\)$/, '');
+    setNewResumeTitle(`${baseTitle} (Copy)`.slice(0, 255));
+    setIsSaveAsNewModalOpen(true);
+  };
+
+  const handleConfirmSaveAsNewResume = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!user || !draftResume || !activeGraph) return;
+    const trimmedTitle = newResumeTitle.trim();
+    if (!trimmedTitle) {
+      setWorkspaceError('Please provide a title for the new resume.');
+      return;
+    }
+
     setIsMutating(true);
     setWorkspaceError(null);
     setWorkspaceStatusMsg(null);
     try {
-      const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      const baseTitle = activeGraph.resume.title.replace(/\s*\(Copy.*\)$/, '');
-      const nextTitle = hasUncommittedChanges
-        ? `${baseTitle} (${timestamp})`.slice(0, 255)
-        : `${baseTitle} (Copy)`.slice(0, 255);
-
       const created = await resumeApi.createResume({
-        title: nextTitle,
+        title: trimmedTitle.slice(0, 255),
         data: toApiCreateResumeInput(draftResume),
-        initialCommitMessage: `Created from draft of "${activeGraph.resume.title}"`,
+        initialCommitMessage: `Initial commit (created as new resume from "${activeGraph.resume.title}")`,
       });
 
       clearUnsavedDraft(user.id, activeGraph.resume.id, getDraftBranchId(activeGraph));
       const refreshedList = await resumeApi.listResumes();
       setResumeList(refreshedList);
       applyGraphToWorkspace(created, user.id);
-      setWorkspaceStatusMsg(`Saved "${created.resume.title}" as a new resume in PostgreSQL.`);
+      setIsSaveAsNewModalOpen(false);
+      setWorkspaceStatusMsg(`Created independent resume "${created.resume.title}" in PostgreSQL.`);
     } catch (err) {
       setWorkspaceError(
-        err instanceof ApiError ? err.message : 'Failed to save resume to PostgreSQL.'
+        err instanceof ApiError ? err.message : 'Failed to create new resume in PostgreSQL.'
       );
     } finally {
       setIsMutating(false);
@@ -449,7 +460,7 @@ export default function App() {
         resumes={resumeList}
         activeResumeId={activeGraph.resume.id}
         onSelectResume={handleSelectResume}
-        onSaveAsNewResume={handleSaveAsNewResume}
+        onSaveAsNewResume={openSaveAsNewModal}
         onImportResumeFile={handleImportResumeFile}
         onDeleteCurrentResume={handleDeleteCurrentResume}
         onLogout={() => {
@@ -513,11 +524,11 @@ export default function App() {
               <button
                 type="button"
                 disabled={isMutating}
-                onClick={handleSaveAsNewResume}
+                onClick={openSaveAsNewModal}
                 className="flex items-center gap-1 px-2.5 py-1 bg-[#264634] hover:bg-[#1b3225] text-[#F4F1EA] border border-[#121212] text-[10px] font-sans font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
               >
                 <Save className="w-3 h-3" />
-                <span>Save as New Resume</span>
+                <span>Create New Resume from Draft</span>
               </button>
             </>
           )}
@@ -612,11 +623,70 @@ export default function App() {
         currentView={activeView}
         activeBranch={currentBranch.name}
         onOpenJdModal={() => setIsJdModalOpen(true)}
-        onOpenCommitModal={handleSaveAsNewResume}
+        onOpenCommitModal={openSaveAsNewModal}
         onOpenBranchManager={() => setAppMode('onboarding')}
         onOpenOnboarding={() => setIsOnboardingGuideOpen(true)}
         onNavigateLanding={() => setAppMode('landing')}
       />
+
+      {isSaveAsNewModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#121212]/75 backdrop-blur-sm animate-fadeIn"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="save-new-resume-title"
+        >
+          <form
+            onSubmit={handleConfirmSaveAsNewResume}
+            className="bg-[#FAF8F5] border border-[#121212] w-full max-w-md p-6 shadow-[8px_8px_0px_0px_#121212] space-y-4"
+          >
+            <h3
+              id="save-new-resume-title"
+              className="font-serif-display font-bold text-lg italic text-[#121212]"
+            >
+              Save as New Independent Resume
+            </h3>
+            <p className="font-editorial-body text-xs text-[#121212]/80 italic">
+              This creates a brand-new, separate resume in PostgreSQL with its own{' '}
+              <code>main</code> branch. It does <strong>not</strong> modify or commit changes to{' '}
+              <strong>{activeGraph.resume.title}</strong>.
+            </p>
+            <div>
+              <label
+                htmlFor="new-resume-title-input"
+                className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#121212] block mb-1"
+              >
+                New Resume Title
+              </label>
+              <input
+                id="new-resume-title-input"
+                type="text"
+                value={newResumeTitle}
+                onChange={(e) => setNewResumeTitle(e.target.value)}
+                disabled={isMutating}
+                className="w-full px-3 py-2 bg-[#FAF8F5] border border-[#121212] text-xs text-[#121212] focus:outline-none shadow-[2px_2px_0px_0px_#121212]"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={() => setIsSaveAsNewModalOpen(false)}
+                className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#EAE6DC] border border-[#121212] text-xs font-sans font-bold uppercase tracking-wider cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isMutating}
+                className="px-4 py-1.5 bg-[#264634] hover:bg-[#1b3225] disabled:opacity-60 text-[#F4F1EA] border border-[#121212] text-xs font-sans font-bold uppercase tracking-wider cursor-pointer"
+              >
+                {isMutating ? 'Creating...' : 'Create Independent Resume'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <JdOptimizerModal
         isOpen={isJdModalOpen}

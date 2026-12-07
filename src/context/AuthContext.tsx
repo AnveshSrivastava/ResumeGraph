@@ -26,6 +26,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const statusRef = useRef<AuthStatus>(status);
   statusRef.current = status;
+  const userRef = useRef<AuthUser | null>(user);
+  userRef.current = user;
 
   const handleUnauthorized = useCallback(() => {
     const wasAuthenticated = statusRef.current === 'authenticated';
@@ -55,6 +57,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       if (error instanceof ApiError && error.code === 'NETWORK_ERROR') {
         setAuthNotice('Unable to verify session with server. Check your connection.');
+        if (statusRef.current === 'authenticated') {
+          return userRef.current;
+        }
       }
       setUser(null);
       setStatus('unauthenticated');
