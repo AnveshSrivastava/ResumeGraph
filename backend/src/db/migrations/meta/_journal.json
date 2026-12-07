@@ -29,6 +29,20 @@
       "when": 1796591778155,
       "tag": "0003_auth_case_insensitive_email",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796666527226,
+      "tag": "0004_phase6_jd_analyses",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796666648372,
+      "tag": "0005_jd_nullable_score",
+      "breakpoints": true
     }
   ]
 }

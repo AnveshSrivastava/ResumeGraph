@@ -7,11 +7,16 @@ import { Env, env } from '../config/env';
 import { SessionService, sessionService } from '../services/auth/session.service';
 import { ResumeService, resumeService } from '../services/resume.service';
 import { ResumeIngestionService, resumeIngestionService } from '../services/resume-ingestion.service';
+import { JdAnalysisService, jdAnalysisService } from '../services/jdAnalysis.service';
+import { createAiRateLimiter } from '../middlewares/rateLimit.middleware';
 
 export interface ResumeRouterDeps {
   sessionService?: SessionService;
   resumeService?: ResumeService;
   resumeIngestionService?: ResumeIngestionService;
+  jdAnalysisService?: JdAnalysisService;
+  aiRateLimitWindowMs?: number;
+  aiRateLimitMax?: number;
 }
 
 export function createResumeRouter(
@@ -22,8 +27,13 @@ export function createResumeRouter(
   const sessions = deps.sessionService ?? sessionService;
   const controller = createResumeController(
     deps.resumeService ?? resumeService,
-    deps.resumeIngestionService ?? resumeIngestionService
+    deps.resumeIngestionService ?? resumeIngestionService,
+    deps.jdAnalysisService ?? jdAnalysisService
   );
+  const aiRateLimiter = createAiRateLimiter({
+    windowMs: deps.aiRateLimitWindowMs ?? envConfig.AI_RATE_LIMIT_WINDOW_MS,
+    max: deps.aiRateLimitMax ?? envConfig.AI_RATE_LIMIT_MAX,
+  });
   const requireAuth = createRequireAuth(envConfig, sessions);
   const requireCsrfAndOrigin = createRequireCsrfAndOrigin(envConfig, sessions);
 
@@ -61,6 +71,10 @@ export function createResumeRouter(
   );
   resumeRouter.post('/resumes/:id/merge/preview', controller.previewMergeHandler);
   resumeRouter.post('/resumes/:id/merge', controller.executeMergeHandler);
+  resumeRouter.get('/resumes/:id/jd-analyses', controller.listJdAnalysesHandler);
+  resumeRouter.post('/resumes/:id/jd-analyses', aiRateLimiter, controller.createJdAnalysisHandler);
+  resumeRouter.get('/resumes/:id/jd-analyses/:analysisId', controller.getJdAnalysisByIdHandler);
+  resumeRouter.delete('/resumes/:id/jd-analyses/:analysisId', controller.deleteJdAnalysisHandler);
   resumeRouter.get('/resumes/:id', controller.getResumeByIdHandler);
   resumeRouter.delete('/resumes/:id', controller.deleteResumeHandler);
 

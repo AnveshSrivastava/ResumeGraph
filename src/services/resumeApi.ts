@@ -5,11 +5,14 @@ import type {
   ApiCreateBranchRequest,
   ApiCreateCommitRequest,
   ApiCreateCommitResult,
+  ApiCreateJdAnalysisRequest,
   ApiCreateResumeRequest,
   ApiDraftRecoveryCommitRequest,
   ApiDraftRecoveryPreviewRequest,
   ApiDraftRecoveryPreviewResult,
   ApiExtractedDocument,
+  ApiJdAnalysisDetail,
+  ApiJdAnalysisSummary,
   ApiMergeExecuteRequest,
   ApiMergePreviewRequest,
   ApiMergePreviewResult,
@@ -167,6 +170,34 @@ export function createResumeApi(client: ApiClient = apiClient) {
 
     deleteResume(resumeId: string): Promise<void> {
       return client.del<void>(`/api/resumes/${encodeURIComponent(resumeId)}`);
+    },
+
+    listJdAnalyses(resumeId: string): Promise<ApiJdAnalysisSummary[]> {
+      return client.get<ApiJdAnalysisSummary[]>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/jd-analyses`
+      );
+    },
+
+    getJdAnalysis(resumeId: string, analysisId: string): Promise<ApiJdAnalysisDetail> {
+      return client.get<ApiJdAnalysisDetail>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/jd-analyses/${encodeURIComponent(analysisId)}`
+      );
+    },
+
+    createJdAnalysis(
+      resumeId: string,
+      request: ApiCreateJdAnalysisRequest
+    ): Promise<ApiJdAnalysisDetail> {
+      return client.post<ApiJdAnalysisDetail>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/jd-analyses`,
+        request
+      );
+    },
+
+    deleteJdAnalysis(resumeId: string, analysisId: string): Promise<void> {
+      return client.del<void>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/jd-analyses/${encodeURIComponent(analysisId)}`
+      );
     },
   };
 }

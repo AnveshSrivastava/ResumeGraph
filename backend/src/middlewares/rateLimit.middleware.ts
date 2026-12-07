@@ -47,3 +47,39 @@ export function createAuthRateLimiters(options: AuthRateLimitOptions = {}): Auth
     ),
   };
 }
+
+export interface AiRateLimitOptions {
+  windowMs?: number;
+  max?: number;
+}
+
+/**
+ * Per-user (fallback IP) rate limiter guarding AI-backed JD alignment endpoints.
+ */
+export function createAiRateLimiter(options: AiRateLimitOptions = {}): RequestHandler {
+  const windowMs = options.windowMs ?? 10 * 60 * 1000;
+  const max = options.max ?? 15;
+
+  return rateLimit({
+    windowMs,
+    limit: max,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    keyGenerator: (req: Request) =>
+      req.user?.id ? `user:${req.user.id}` : `ip:${ipKeyGenerator(req.ip || 'unknown')}`,
+    validate: {
+      xForwardedForHeader: false,
+      forwardedHeader: false,
+    },
+    handler: (_req: Request, _res: Response, next: NextFunction) => {
+      next(
+        new AppError(
+          'Too many JD alignment requests, please try again shortly.',
+          429,
+          undefined,
+          'RATE_LIMIT_EXCEEDED'
+        )
+      );
+    },
+  });
+}

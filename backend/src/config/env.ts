@@ -128,7 +128,10 @@ const rawEnvSchema = z.object({
     .default('postgresql://postgres:postgres@localhost:5432/resumegraph'),
   TEST_DATABASE_URL: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional().default(''),
-  ANTHROPIC_MODEL: z.string().default('claude-3-5-sonnet-20241022'),
+  ANTHROPIC_MODEL: z.string().trim().min(1).default('claude-haiku-4-5'),
+  AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(20000),
+  AI_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(3600000).default(600000),
+  AI_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(200).default(15),
   COOKIE_NAME: z.string().trim().min(1).max(64).default('rf_sid'),
   COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),
   COOKIE_SECURE: booleanStringSchema.optional(),
@@ -158,6 +161,9 @@ export interface Env {
   TEST_DATABASE_URL?: string;
   ANTHROPIC_API_KEY: string;
   ANTHROPIC_MODEL: string;
+  AI_REQUEST_TIMEOUT_MS: number;
+  AI_RATE_LIMIT_WINDOW_MS: number;
+  AI_RATE_LIMIT_MAX: number;
   COOKIE_NAME: string;
   COOKIE_SAME_SITE: 'lax' | 'strict' | 'none';
   COOKIE_SECURE: boolean;
@@ -197,6 +203,9 @@ export function parseEnv(rawProcessEnv: Record<string, string | undefined> = pro
     TEST_DATABASE_URL: data.TEST_DATABASE_URL,
     ANTHROPIC_API_KEY: data.ANTHROPIC_API_KEY,
     ANTHROPIC_MODEL: data.ANTHROPIC_MODEL,
+    AI_REQUEST_TIMEOUT_MS: data.AI_REQUEST_TIMEOUT_MS,
+    AI_RATE_LIMIT_WINDOW_MS: data.AI_RATE_LIMIT_WINDOW_MS,
+    AI_RATE_LIMIT_MAX: data.AI_RATE_LIMIT_MAX,
     COOKIE_NAME: data.COOKIE_NAME,
     COOKIE_SAME_SITE: data.COOKIE_SAME_SITE,
     COOKIE_SECURE: cookieSecure,

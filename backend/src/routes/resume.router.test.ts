@@ -4,6 +4,7 @@ import { createApp } from '../app';
 import { env } from '../config/env';
 import { sessionService } from '../services/auth/session.service';
 import { resumeService } from '../services/resume.service';
+import { jdAnalysisService } from '../services/jdAnalysis.service';
 import { CORE_SECTION_KEYS, ResumeWithGraph } from '../types/resume';
 
 describe('Resume API Endpoints', () => {
@@ -332,5 +333,55 @@ describe('Resume API Endpoints', () => {
     expect(badRecovery.status).toBe(400);
     expect(draftPrevSpy).not.toHaveBeenCalled();
     expect(draftCommitSpy).not.toHaveBeenCalled();
+  });
+
+  it('enforces auth, CSRF, and pre-DB Zod bounds across Phase 6 JD alignment routes', async () => {
+    const analysisId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    expect((await request(app).get(`/api/resumes/${resumeId}/jd-analyses`)).status).toBe(401);
+    expect((await request(app).post(`/api/resumes/${resumeId}/jd-analyses`).send({})).status).toBe(401);
+
+    mockValidSession();
+    const createSpy = vi.spyOn(jdAnalysisService, 'createAnalysis');
+    const delSpy = vi.spyOn(jdAnalysisService, 'deleteAnalysis');
+
+    // Missing CSRF on POST/DELETE rejected 403 before controller/DB
+    expect(
+      (
+        await request(app)
+          .post(`/api/resumes/${resumeId}/jd-analyses`)
+          .set('Cookie', sessionCookie)
+          .send({})
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .delete(`/api/resumes/${resumeId}/jd-analyses/${analysisId}`)
+          .set('Cookie', sessionCookie)
+      ).status
+    ).toBe(403);
+
+    // Oversized jdText (>30,000 chars) rejected 400 pre-DB
+    const oversized = await request(app)
+      .post(`/api/resumes/${resumeId}/jd-analyses`)
+      .set('Cookie', sessionCookie)
+      .set(env.CSRF_HEADER_NAME, csrfToken)
+      .send({
+        targetType: 'commit',
+        commitId: analysisId,
+        company: 'Acme',
+        jobTitle: 'Backend',
+        jdText: 'x'.repeat(30005),
+      });
+    expect(oversized.status).toBe(400);
+
+    // Malformed UUID analysisId rejected 400 pre-DB
+    const badId = await request(app)
+      .get(`/api/resumes/${resumeId}/jd-analyses/not-a-uuid`)
+      .set('Cookie', sessionCookie);
+    expect(badId.status).toBe(400);
+
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(delSpy).not.toHaveBeenCalled();
   });
 });

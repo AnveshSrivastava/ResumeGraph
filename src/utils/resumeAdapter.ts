@@ -777,3 +777,183 @@ export function fromApiStructuralDiff(diff: ApiStructuralDiffResult): SemanticDi
     stats: diff.stats,
   };
 }
+
+/**
+ * Converts the current frontend working `ResumeData` draft into a canonical `ApiResumeData`
+ * snapshot WITHOUT mutating `uiResume` or discarding temporary frontend entity IDs.
+ * Every existing `id` (including unsaved local `exp-*` / `proj-*` IDs) is preserved verbatim.
+ */
+export function toApiDraftSnapshotForAnalysis(uiResume: ResumeData): ApiResumeData {
+  const customIdMap = new Map<string, string>();
+  const customSections = (uiResume.customSections ?? []).map((cs, idx) => {
+    const id = cs.id || `draft-custom-${idx}`;
+    customIdMap.set(`${CUSTOM_PREFIX}${id}`, `${CUSTOM_PREFIX}${id}`);
+    return {
+      id,
+      title: cs.title.trim() || `Custom Section ${idx + 1}`,
+      entries: cs.entries.map((entry, eIdx) => ({
+        id: entry.id || `${id}-entry-${eIdx}`,
+        title: entry.title.trim() || 'Entry',
+        ...(optionalTrimmed(entry.subtitle) ? { subtitle: entry.subtitle.trim() } : {}),
+        ...(optionalTrimmed(entry.description) ? { description: entry.description.trim() } : {}),
+        ...(optionalTrimmed(entry.date) ? { date: entry.date.trim() } : {}),
+        ...(optionalTrimmed(entry.startDate) ? { startDate: entry.startDate.trim() } : {}),
+        ...(optionalTrimmed(entry.endDate) ? { endDate: entry.endDate.trim() } : {}),
+        isCurrent: Boolean(entry.isCurrent),
+        ...(optionalTrimmed(entry.location) ? { location: entry.location.trim() } : {}),
+        highlights: [...entry.highlights],
+        technologies: [...entry.technologies],
+        links: entry.links
+          .filter((l) => l.label.trim().length > 0 && l.url.trim().length > 0)
+          .map((l, lIdx) => ({
+            id: l.id || `${id}-link-${lIdx}`,
+            label: l.label.trim(),
+            url: l.url.trim(),
+          })),
+      })),
+    };
+  });
+
+  const links: ApiResumeData['links'] = [];
+  const pushLink = (fallbackId: string, label: string, url: string | undefined) => {
+    const cleanUrl = optionalTrimmed(url);
+    const cleanLabel = label.trim();
+    if (!cleanUrl || !cleanLabel) return;
+    if (links.some((l) => l.label === cleanLabel && l.url === cleanUrl)) return;
+    const existing = (uiResume.links ?? []).find(
+      (l) => l.label.trim().toLowerCase() === cleanLabel.toLowerCase()
+    );
+    links.push({
+      id: existing?.id || fallbackId,
+      label: cleanLabel,
+      url: cleanUrl,
+    });
+  };
+  pushLink('link-website', 'Website', uiResume.profile.website);
+  pushLink('link-github', 'GitHub', uiResume.profile.github);
+  pushLink('link-linkedin', 'LinkedIn', uiResume.profile.linkedin);
+  (uiResume.profile.customLinks ?? []).forEach((cl, i) =>
+    pushLink(`link-custom-${i}`, cl.label, cl.url)
+  );
+
+  const visibleSections: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(uiResume.visibleSections ?? {})) {
+    if (CORE_SET.has(k) || k.startsWith(CUSTOM_PREFIX)) {
+      visibleSections[k] = Boolean(v);
+    }
+  }
+
+  const sectionOrder: string[] = [];
+  for (const key of uiResume.sectionOrder ?? API_CORE_SECTION_KEYS) {
+    if ((CORE_SET.has(key) || key.startsWith(CUSTOM_PREFIX)) && !sectionOrder.includes(key)) {
+      sectionOrder.push(key);
+    }
+  }
+
+  return {
+    schemaVersion: 2,
+    personalInfo: {
+      fullName: uiResume.profile.fullName.trim() || 'Untitled Candidate',
+      ...(optionalTrimmed(uiResume.profile.title) ? { headline: uiResume.profile.title.trim() } : {}),
+      ...(optionalTrimmed(uiResume.profile.email) ? { email: uiResume.profile.email.trim() } : {}),
+      ...(optionalTrimmed(uiResume.profile.phone) ? { phone: uiResume.profile.phone.trim() } : {}),
+      ...(optionalTrimmed(uiResume.profile.location) ? { location: uiResume.profile.location.trim() } : {}),
+    },
+    summary: uiResume.summary?.text ?? '',
+    links,
+    experience: uiResume.experience
+      .filter((e) => e.company.trim().length > 0 || e.role.trim().length > 0)
+      .map((e, i) => ({
+        id: e.id || `draft-exp-${i}`,
+        company: e.company.trim() || 'Organization',
+        position: e.role.trim() || 'Contributor',
+        ...(optionalTrimmed(e.location) ? { location: e.location.trim() } : {}),
+        ...(optionalTrimmed(e.startDate) ? { startDate: e.startDate.trim() } : {}),
+        ...(optionalTrimmed(e.endDate) ? { endDate: e.endDate.trim() } : {}),
+        isCurrent: Boolean(e.current),
+        ...(optionalTrimmed(e.description) ? { description: e.description.trim() } : {}),
+        highlights: [...e.bullets],
+        technologies: [...e.techStack],
+      })),
+    education: uiResume.education
+      .filter((ed) => ed.institution.trim().length > 0)
+      .map((ed, i) => ({
+        id: ed.id || `draft-edu-${i}`,
+        institution: ed.institution.trim(),
+        ...(optionalTrimmed(ed.degree) ? { degree: ed.degree.trim() } : {}),
+        ...(optionalTrimmed(ed.fieldOfStudy) ? { fieldOfStudy: ed.fieldOfStudy.trim() } : {}),
+        ...(optionalTrimmed(ed.location) ? { location: ed.location.trim() } : {}),
+        ...(optionalTrimmed(ed.startDate) ? { startDate: ed.startDate.trim() } : {}),
+        ...(optionalTrimmed(ed.endDate) ? { endDate: ed.endDate.trim() } : {}),
+        isCurrent: Boolean(ed.isCurrent),
+        ...(optionalTrimmed(ed.gpa) ? { gpa: ed.gpa.trim() } : {}),
+        ...(optionalTrimmed(ed.description) ? { description: ed.description.trim() } : {}),
+        honors: [...(ed.honors ?? [])],
+        coursework: [...(ed.coursework ?? [])],
+      })),
+    projects: uiResume.projects
+      .filter((p) => p.name.trim().length > 0)
+      .map((p, i) => ({
+        id: p.id || `draft-proj-${i}`,
+        name: p.name.trim(),
+        ...(optionalTrimmed(p.tagline) ? { tagline: p.tagline.trim() } : {}),
+        ...(optionalTrimmed(p.role) ? { role: p.role.trim() } : {}),
+        ...(optionalTrimmed(p.url) ? { url: p.url.trim() } : {}),
+        ...(optionalTrimmed(p.githubUrl) ? { githubUrl: p.githubUrl.trim() } : {}),
+        ...(optionalTrimmed(p.startDate) ? { startDate: p.startDate.trim() } : {}),
+        ...(optionalTrimmed(p.endDate) ? { endDate: p.endDate.trim() } : {}),
+        isCurrent: Boolean(p.isCurrent),
+        ...(optionalTrimmed(p.description) ? { description: p.description.trim() } : {}),
+        highlights: [...p.bullets],
+        technologies: [...p.techStack],
+        metrics: [...(p.metrics ?? [])],
+      })),
+    skillCategories: uiResume.skillCategories
+      .filter((cat) => cat.categoryName.trim().length > 0)
+      .map((cat, cIdx) => ({
+        id: cat.id || `draft-cat-${cIdx}`,
+        category: cat.categoryName.trim(),
+        skills: cat.skills
+          .filter((s) => s.name.trim().length > 0)
+          .map((s, sIdx) => ({
+            id: s.id || `draft-skill-${cIdx}-${sIdx}`,
+            name: s.name.trim(),
+            ...(s.level !== undefined ? { level: s.level } : {}),
+          })),
+      })),
+    certifications: uiResume.certifications
+      .filter((cert) => cert.name.trim().length > 0)
+      .map((cert, i) => ({
+        id: cert.id || `draft-cert-${i}`,
+        name: cert.name.trim(),
+        ...(optionalTrimmed(cert.issuer) ? { issuer: cert.issuer.trim() } : {}),
+        ...(optionalTrimmed(cert.issueDate) ? { issueDate: cert.issueDate.trim() } : {}),
+        ...(optionalTrimmed(cert.expiryDate) ? { expiryDate: cert.expiryDate.trim() } : {}),
+        ...(optionalTrimmed(cert.credentialUrl) ? { url: cert.credentialUrl.trim() } : {}),
+        ...(optionalTrimmed(cert.credentialId) ? { credentialId: cert.credentialId.trim() } : {}),
+      })),
+    achievements: uiResume.achievements
+      .filter((ach) => ach.title.trim().length > 0)
+      .map((ach, i) => ({
+        id: ach.id || `draft-ach-${i}`,
+        title: ach.title.trim(),
+        ...(optionalTrimmed(ach.issuer) ? { issuer: ach.issuer.trim() } : {}),
+        ...(optionalTrimmed(ach.date) ? { date: ach.date.trim() } : {}),
+        ...(optionalTrimmed(ach.description) ? { description: ach.description.trim() } : {}),
+        ...(optionalTrimmed(ach.metric) ? { metric: ach.metric.trim() } : {}),
+      })),
+    publications: uiResume.publications
+      .filter((pub) => pub.title.trim().length > 0)
+      .map((pub, i) => ({
+        id: pub.id || `draft-pub-${i}`,
+        title: pub.title.trim(),
+        ...(optionalTrimmed(pub.publisher) ? { publisher: pub.publisher.trim() } : {}),
+        ...(optionalTrimmed(pub.date) ? { date: pub.date.trim() } : {}),
+        ...(optionalTrimmed(pub.url) ? { url: pub.url.trim() } : {}),
+        authors: [...(pub.authors ?? [])],
+      })),
+    customSections,
+    sectionOrder,
+    visibleSections,
+  };
+}

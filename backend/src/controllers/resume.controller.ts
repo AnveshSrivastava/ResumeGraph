@@ -3,6 +3,8 @@ import { ResumeService, resumeService } from '../services/resume.service';
 import { documentExtractionService } from '../services/extraction/document.service';
 import { resumeStructurer } from '../services/ai/resume.structurer';
 import { ResumeIngestionService, resumeIngestionService } from '../services/resume-ingestion.service';
+import { JdAnalysisService, jdAnalysisService } from '../services/jdAnalysis.service';
+import { createJdAnalysisRequestSchema } from '../schemas/jdAnalysis.schema';
 import {
   createResumeRequestSchema,
   structureResumeRequestSchema,
@@ -34,7 +36,8 @@ function requireAuthenticatedUserId(req: Request): string {
 
 export function createResumeController(
   resSvc: ResumeService = resumeService,
-  ingestionSvc: ResumeIngestionService = resumeIngestionService
+  ingestionSvc: ResumeIngestionService = resumeIngestionService,
+  jdSvc: JdAnalysisService = jdAnalysisService
 ) {
   return {
     ingestResumeHandler: async (
@@ -416,6 +419,85 @@ export function createResumeController(
         res.status(200).json({
           success: true,
           message: 'Resume successfully deleted',
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    createJdAnalysisHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const validated = createJdAnalysisRequestSchema.parse(req.body);
+        const created = await jdSvc.createAnalysis(userId, resumeId, validated);
+
+        res.status(201).json({
+          success: true,
+          data: created,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    listJdAnalysesHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const list = await jdSvc.listAnalyses(userId, resumeId);
+
+        res.status(200).json({
+          success: true,
+          data: list,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    getJdAnalysisByIdHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const analysisId = uuidParamSchema.parse(req.params.analysisId);
+        const detail = await jdSvc.getAnalysisById(userId, resumeId, analysisId);
+
+        res.status(200).json({
+          success: true,
+          data: detail,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    deleteJdAnalysisHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const analysisId = uuidParamSchema.parse(req.params.analysisId);
+        await jdSvc.deleteAnalysis(userId, resumeId, analysisId);
+
+        res.status(200).json({
+          success: true,
+          message: 'JD analysis deleted',
         });
       } catch (error) {
         next(error);

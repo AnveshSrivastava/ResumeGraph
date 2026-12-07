@@ -16,6 +16,9 @@ describe('Environment Validation & Security Configuration', () => {
     expect(cfg.CSRF_HEADER_NAME).toBe('x-csrf-token');
     expect(cfg.SESSION_IDLE_TTL_HOURS).toBe(168);
     expect(cfg.SESSION_ABSOLUTE_TTL_DAYS).toBe(30);
+    expect(cfg.ANTHROPIC_MODEL).toBe('claude-haiku-4-5');
+    expect(cfg.AI_REQUEST_TIMEOUT_MS).toBe(20000);
+    expect(cfg.AI_RATE_LIMIT_MAX).toBe(15);
   });
 
   it('requires explicit CORS_ORIGIN in production and defaults COOKIE_SECURE to true', () => {

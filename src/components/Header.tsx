@@ -565,10 +565,10 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             onClick={onOpenJdModal}
             className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#121212] hover:bg-[#2A2A2A] text-[#F4F1EA] text-xs font-sans font-bold uppercase tracking-[0.15em] border border-[#121212] shadow-[2px_2px_0px_0px_#121212] transition-all cursor-pointer"
-            title="AI Job Description Parser & Incremental Optimization"
+            title="AI Job Description Alignment & Evidence-Grounded Tailoring"
           >
             <Sparkles className="w-3.5 h-3.5 text-[#E5C378]" />
-            <span>JD Match & ATS</span>
+            <span>JD Alignment</span>
           </button>
         </div>
       </div>

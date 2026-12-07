@@ -584,3 +584,147 @@ export interface ApiDraftRecoveryCommitRequest {
   category: 'feat' | 'fix' | 'refactor' | 'ai-opt';
   resolutions: ApiMergeResolution[];
 }
+
+// Phase 6 — AI-Powered JD Alignment & Evidence-Grounded Tailoring
+export interface ApiStructuredJdRequirement {
+  id: string;
+  text: string;
+  priority: 'required' | 'preferred';
+  kind: 'positive' | 'negative';
+  operator: 'SINGLE' | 'AND' | 'OR';
+  terms: string[];
+  minYears?: number | null;
+  category:
+    | 'technical_skill'
+    | 'domain'
+    | 'experience_duration'
+    | 'qualification'
+    | 'responsibility';
+}
+
+export interface ApiJdScoreBreakdown {
+  algorithmVersion: string;
+  disclaimer: string;
+  insufficientRequirements: boolean;
+  requiredWeight: 2;
+  preferredWeight: 1;
+  requiredTotal: number;
+  requiredMatched: number;
+  requiredPartial: number;
+  preferredTotal: number;
+  preferredMatched: number;
+  preferredPartial: number;
+  demonstratedCount: number;
+  mentionedOnlyCount: number;
+  weightedNumerator: number;
+  weightedDenominator: number;
+  overallScore: number | null;
+}
+
+export interface ApiRequirementMatchBreakdown {
+  requirementId: string;
+  text: string;
+  priority: 'required' | 'preferred';
+  kind: 'positive' | 'negative';
+  operator: 'SINGLE' | 'AND' | 'OR';
+  category: ApiStructuredJdRequirement['category'];
+  weight: number;
+  status: 'matched' | 'partial' | 'missing';
+  strength:
+    | 'demonstrated'
+    | 'mentioned_only'
+    | 'not_found'
+    | 'negative_clear'
+    | 'negative_violated';
+  credit: number;
+  matchedTerms: string[];
+  missingTerms: string[];
+  evidenceSources: string[];
+  estimatedRelevantExperienceYears?: number | null;
+  requiredYears?: number | null;
+  durationNote?: string;
+}
+
+export interface ApiProviderEvidenceRef {
+  sectionKey: 'summary' | 'experience' | 'projects' | 'education' | 'certifications' | 'skills';
+  entityId: string;
+  quote: string;
+}
+
+export interface ApiJdSuggestion {
+  id: string;
+  applicability: 'applicable' | 'informational_gap';
+  kind:
+    | 'rephrase'
+    | 'grammar'
+    | 'emphasis'
+    | 'reorder_bullets'
+    | 'missing_skill'
+    | 'missing_qualification'
+    | 'missing_experience';
+  sectionKey: 'summary' | 'experience' | 'projects' | null;
+  entityId: string | null;
+  fieldPath: string | null;
+  expectedOriginalValue: string | string[] | null;
+  proposedValue: string | string[] | null;
+  supportingEvidence: ApiProviderEvidenceRef[];
+  rationale: string;
+  addressedRequirements: string[];
+  groundingStatus: 'verified_quote' | 'rejected_to_informational' | 'informational_only';
+  groundingNote?: string;
+}
+
+export type ApiJdFallbackReason =
+  | 'api_key_missing'
+  | 'provider_timeout'
+  | 'provider_error'
+  | 'invalid_provider_output';
+
+export interface ApiJdAnalysisSummary {
+  id: string;
+  resumeId: string;
+  targetType: 'commit' | 'draft';
+  branchId: string | null;
+  commitId: string | null;
+  draftBaseCommitId: string | null;
+  evaluatedSnapshotHash: string;
+  evaluatedAt: string;
+  algorithmVersion: string;
+  providerName: string;
+  modelId: string;
+  fallbackReason: ApiJdFallbackReason | null;
+  company: string;
+  jobTitle: string;
+  alignmentScore: number | null;
+  createdAt: string;
+}
+
+export interface ApiJdAnalysisDetail extends ApiJdAnalysisSummary {
+  rawText: string;
+  evaluatedSnapshot: ApiResumeData | null;
+  entityIdMap?: Record<string, string>;
+  requirements: ApiStructuredJdRequirement[];
+  scoreBreakdown: ApiJdScoreBreakdown;
+  matchingBreakdown: ApiRequirementMatchBreakdown[];
+  suggestions: ApiJdSuggestion[];
+}
+
+export type ApiCreateJdAnalysisRequest =
+  | {
+      targetType: 'commit';
+      commitId: string;
+      branchId?: string;
+      company: string;
+      jobTitle: string;
+      jdText: string;
+    }
+  | {
+      targetType: 'draft';
+      branchId?: string;
+      draftBaseCommitId?: string | null;
+      draftSnapshot: ApiResumeData;
+      entityIdMap?: Record<string, string>;
+      company: string;
+      jobTitle: string;
+      jdText: string;
+    };

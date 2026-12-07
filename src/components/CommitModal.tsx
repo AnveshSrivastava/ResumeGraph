@@ -13,6 +13,7 @@ interface CommitModalProps {
   isCommitting?: boolean;
   error?: string | null;
   staleHeadInfo?: { expectedHeadCommitId?: string; actualHeadCommitId?: string } | null;
+  initialCategory?: 'feat' | 'fix' | 'refactor' | 'ai-opt';
   onRefreshHead?: () => Promise<void> | void;
   onForkFromBase?: (sourceCommitId: string) => void;
   onCommit: (payload: {
@@ -31,6 +32,7 @@ export const CommitModal: React.FC<CommitModalProps> = ({
   isCommitting = false,
   error = null,
   staleHeadInfo = null,
+  initialCategory = 'feat',
   onRefreshHead,
   onForkFromBase,
   onCommit,
@@ -66,9 +68,9 @@ export const CommitModal: React.FC<CommitModalProps> = ({
   React.useEffect(() => {
     if (isOpen) {
       setMessage('');
-      setCategory('feat');
+      setCategory(initialCategory);
     }
-  }, [isOpen]);
+  }, [isOpen, initialCategory]);
 
   if (!isOpen) return null;
 

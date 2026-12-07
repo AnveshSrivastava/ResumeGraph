@@ -114,6 +114,9 @@ export default function App() {
   const [newResumeTitle, setNewResumeTitle] = useState('');
 
   const [isCommitModalOpen, setIsCommitModalOpen] = useState(false);
+  const [commitDefaultCategory, setCommitDefaultCategory] = useState<
+    'feat' | 'fix' | 'refactor' | 'ai-opt'
+  >('feat');
   const [commitModalError, setCommitModalError] = useState<string | null>(null);
   const [staleHeadInfo, setStaleHeadInfo] = useState<{
     expectedHeadCommitId?: string;
@@ -395,7 +398,7 @@ export default function App() {
     }
   };
 
-  const openCommitModal = () => {
+  const openCommitModal = (defaultCategory: 'feat' | 'fix' | 'refactor' | 'ai-opt' = 'feat') => {
     if (hasUnknownDraftBase) {
       setWorkspaceError(
         'Legacy local draft has no recorded base commit. Fork to isolate, Save as New Resume, or Discard Draft instead of overwriting the current branch HEAD.'
@@ -406,6 +409,7 @@ export default function App() {
       setIsDraftRecoveryModalOpen(true);
       return;
     }
+    setCommitDefaultCategory(defaultCategory);
     setCommitModalError(null);
     setStaleHeadInfo(null);
     setIsCommitModalOpen(true);
@@ -1173,7 +1177,7 @@ export default function App() {
           void handleSelectBranch(branchId);
         }}
         onOpenBranchManager={() => handleOpenBranchManager()}
-        onOpenCommitModal={openCommitModal}
+        onOpenCommitModal={() => openCommitModal('feat')}
         onOpenVersionTree={() => {
           void handleOpenVersionTree();
         }}
@@ -1284,7 +1288,7 @@ export default function App() {
               <button
                 type="button"
                 disabled={isMutating}
-                onClick={openCommitModal}
+                onClick={() => openCommitModal('feat')}
                 className="flex items-center gap-1 px-2.5 py-1 bg-[#121212] hover:bg-[#2A2A2A] text-[#F4F1EA] border border-[#121212] text-[10px] font-sans font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
               >
                 <GitCommit className="w-3 h-3" />
@@ -1409,7 +1413,7 @@ export default function App() {
         currentView={activeView}
         activeBranch={currentBranch.name}
         onOpenJdModal={() => setIsJdModalOpen(true)}
-        onOpenCommitModal={openCommitModal}
+        onOpenCommitModal={() => openCommitModal('feat')}
         onOpenBranchManager={() => handleOpenBranchManager()}
         onOpenOnboarding={() => setIsOnboardingGuideOpen(true)}
         onNavigateLanding={() => setAppMode('landing')}
@@ -1425,6 +1429,7 @@ export default function App() {
         isCommitting={isMutating}
         error={commitModalError}
         staleHeadInfo={staleHeadInfo}
+        initialCategory={commitDefaultCategory}
         onRefreshHead={handleRefreshStaleHead}
         onForkFromBase={(baseCommitId) => {
           handleOpenBranchManager(baseCommitId);
@@ -1558,8 +1563,26 @@ export default function App() {
       <JdOptimizerModal
         isOpen={isJdModalOpen}
         onClose={() => setIsJdModalOpen(false)}
+        resumeId={activeGraph.resume.id}
+        branchId={currentBranch.id}
+        branchName={currentBranch.name}
+        headCommitId={currentVersion.id}
+        draftBaseCommitId={draftBaseCommitId}
+        hasUncommittedChanges={hasUncommittedChanges}
+        isDraftBaseOutdated={isDraftBaseOutdated}
+        hasUnknownDraftBase={hasUnknownDraftBase}
         resumeData={draftResume}
-        onApplySuggestions={setDraftResume}
+        onApplyDraft={(updatedDraft, ctx) => {
+          if (
+            activeGraph.resume.id !== ctx.resumeId ||
+            activeGraph.activeBranch.id !== ctx.branchId
+          ) {
+            return;
+          }
+          setDraftResume(updatedDraft);
+          setWorkspaceStatusMsg(ctx.appliedNote);
+        }}
+        onOpenAiOptCommit={() => openCommitModal('ai-opt')}
       />
 
       <ResearchInsightsModal

@@ -1359,4 +1359,309 @@ describe('Protected App Integration Workflow', () => {
 
     await waitFor(() => expect(drCommitSpy).toHaveBeenCalledTimes(2));
   });
+
+  it('runs authenticated JD Alignment, separates applicable vs gap suggestions, preserves draft base, and commits via CommitModal (ai-opt)', async () => {
+    const aliceId = 'user-alice-jd';
+    const resumeId = 'res-jd-1';
+    const branchId = 'branch-jd-1';
+    const c1Id = 'commit-jd-1111';
+    const c2Id = 'commit-jd-2222';
+
+    const g1 = makeGraph(aliceId, resumeId, branchId, 'Alice JD', 'Initial backend summary.');
+    g1.branches[0].headCommitId = c1Id;
+    g1.activeBranch.headCommitId = c1Id;
+    g1.headCommit.id = c1Id;
+
+    const g2: ApiResumeWithGraph = {
+      ...g1,
+      branches: [{ ...g1.branches[0], headCommitId: c2Id }],
+      activeBranch: { ...g1.activeBranch, headCommitId: c2Id },
+      headCommit: {
+        ...g1.headCommit,
+        id: c2Id,
+        parentCommitIds: [c1Id],
+        category: 'ai-opt',
+        message: 'Tailor summary for Stripe',
+        snapshot: {
+          ...g1.headCommit.snapshot,
+          summary: 'Backend systems engineer experienced in Go and PostgreSQL.',
+        },
+      },
+    };
+
+    const jdResult = {
+      id: 'jd-analysis-1',
+      resumeId,
+      targetType: 'commit' as const,
+      branchId,
+      commitId: c1Id,
+      draftBaseCommitId: null,
+      evaluatedSnapshot: null,
+      evaluatedSnapshotHash: 'abc123hash',
+      evaluatedAt: '2026-12-07T00:00:00.000Z',
+      algorithmVersion: 'jd-alignment-v1',
+      providerName: 'deterministic',
+      modelId: 'deterministic-fallback-v1',
+      fallbackReason: 'api_key_missing' as const,
+      company: 'Stripe',
+      jobTitle: 'Staff Infrastructure Engineer',
+      rawText: 'Required: Go, PostgreSQL\nPreferred: Rust',
+      alignmentScore: 67,
+      requirements: [],
+      scoreBreakdown: {
+        algorithmVersion: 'jd-alignment-v1',
+        disclaimer: 'Heuristic JD requirement alignment score, not a commercial ATS score.',
+        insufficientRequirements: false,
+        requiredWeight: 2 as const,
+        preferredWeight: 1 as const,
+        requiredTotal: 1,
+        requiredMatched: 1,
+        requiredPartial: 0,
+        preferredTotal: 1,
+        preferredMatched: 0,
+        preferredPartial: 0,
+        demonstratedCount: 1,
+        mentionedOnlyCount: 0,
+        weightedNumerator: 2,
+        weightedDenominator: 3,
+        overallScore: 67,
+      },
+      matchingBreakdown: [
+        {
+          requirementId: 'req-1',
+          text: 'Go and PostgreSQL',
+          priority: 'required' as const,
+          kind: 'positive' as const,
+          operator: 'AND' as const,
+          category: 'technical_skill' as const,
+          weight: 2,
+          status: 'matched' as const,
+          strength: 'demonstrated' as const,
+          credit: 1,
+          matchedTerms: ['Go', 'PostgreSQL'],
+          missingTerms: [],
+          evidenceSources: ['Summary'],
+        },
+      ],
+      suggestions: [
+        {
+          id: 'sugg-applicable-1',
+          applicability: 'applicable' as const,
+          kind: 'rephrase' as const,
+          sectionKey: 'summary' as const,
+          entityId: 'summary',
+          fieldPath: 'summary.text',
+          expectedOriginalValue: 'Initial backend summary.',
+          proposedValue: 'Backend systems engineer experienced in Go and PostgreSQL.',
+          supportingEvidence: [
+            { sectionKey: 'summary' as const, entityId: 'summary', quote: 'Initial backend summary.' },
+          ],
+          rationale: 'Highlights verified Go and PostgreSQL systems work.',
+          addressedRequirements: ['Go', 'PostgreSQL'],
+          groundingStatus: 'verified_quote' as const,
+        },
+        {
+          id: 'sugg-overlap-2',
+          applicability: 'applicable' as const,
+          kind: 'emphasis' as const,
+          sectionKey: 'summary' as const,
+          entityId: 'summary',
+          fieldPath: 'summary.text',
+          expectedOriginalValue: 'Initial backend summary.',
+          proposedValue: 'Conflicting second summary option.',
+          supportingEvidence: [
+            { sectionKey: 'summary' as const, entityId: 'summary', quote: 'Initial backend summary.' },
+          ],
+          rationale: 'Alternative wording on same summary field.',
+          addressedRequirements: ['Go'],
+          groundingStatus: 'verified_quote' as const,
+        },
+        {
+          id: 'sugg-gap-3',
+          applicability: 'informational_gap' as const,
+          kind: 'missing_skill' as const,
+          sectionKey: null,
+          entityId: null,
+          fieldPath: null,
+          expectedOriginalValue: null,
+          proposedValue: null,
+          supportingEvidence: [],
+          rationale: 'Rust was not found in snapshot.',
+          addressedRequirements: ['Rust'],
+          groundingStatus: 'informational_only' as const,
+        },
+      ],
+      createdAt: '2026-12-07T00:00:00.000Z',
+    };
+
+    vi.spyOn(authApi, 'me').mockResolvedValue({
+      user: { id: aliceId, email: 'alice@jd.dev', fullName: 'Alice JD' },
+      csrfToken: 'csrf-jd',
+      expiresAt: '2026-12-31T00:00:00.000Z',
+    });
+    vi.spyOn(resumeApi, 'listResumes').mockResolvedValue([g1.resume]);
+    vi.spyOn(resumeApi, 'getResume').mockResolvedValueOnce(g1).mockResolvedValueOnce(g2);
+    vi.spyOn(resumeApi, 'getHistory').mockResolvedValue({
+      resume: g1.resume,
+      branches: g1.branches,
+      rootCommitId: c1Id,
+      commits: [],
+    });
+    vi.spyOn(resumeApi, 'listJdAnalyses').mockResolvedValue([]);
+    vi.spyOn(resumeApi, 'createJdAnalysis').mockResolvedValueOnce(jdResult);
+    const commitSpy = vi.spyOn(resumeApi, 'createCommit').mockResolvedValueOnce({
+      commit: g2.headCommit,
+      branch: g2.activeBranch,
+    });
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText(/SYNCED WITH POSTGRESQL/i)).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTitle(/AI Job Description Alignment/i));
+    await waitFor(() =>
+      expect(screen.getByText(/JD Alignment & Grounded Suggestion Studio/i)).toBeInTheDocument()
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Analyze JD Alignment/i }));
+    await waitFor(() => expect(screen.getByText('67%')).toBeInTheDocument());
+    expect(screen.getByText(/Fallback: api_key_missing/i)).toBeInTheDocument();
+    expect(screen.getByText(/Heuristic JD requirement alignment score/i)).toBeInTheDocument();
+    expect(screen.getByText(/Rust was not found in snapshot/i)).toBeInTheDocument();
+
+    // Apply 1st summary suggestion -> 2nd overlapping summary suggestion becomes Stale!
+    const applyBtns = screen.getAllByRole('button', { name: /Apply to Working Draft/i });
+    fireEvent.click(applyBtns[0]);
+
+    await waitFor(() => expect(screen.getAllByText(/Staged in Draft/i).length).toBeGreaterThan(0));
+    expect(screen.getByText(/Stale — Target Edited/i)).toBeInTheDocument();
+
+    // Preserves draft baseCommitId = c1Id in localStorage
+    await waitFor(() => {
+      const stored = JSON.parse(
+        window.localStorage.getItem(buildDraftStorageKey(aliceId, resumeId, branchId)) ?? '{}'
+      );
+      expect(stored.baseCommitId).toBe(c1Id);
+    });
+
+    // Proceed to explicit CommitModal pre-set to `ai-opt`
+    fireEvent.click(screen.getByRole('button', { name: /Commit Tailored Draft \(ai-opt\)/i }));
+    await waitFor(() => expect(screen.getByLabelText(/Commit Message/i)).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText(/Commit Message/i), {
+      target: { value: 'Tailor summary for Stripe' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Snapshot & Commit/i }));
+
+    await waitFor(() =>
+      expect(commitSpy).toHaveBeenCalledWith(
+        resumeId,
+        branchId,
+        expect.objectContaining({
+          category: 'ai-opt',
+          expectedHeadCommitId: c1Id,
+        })
+      )
+    );
+  });
+
+  it('prevents delayed JD analysis response from Resume A from modifying or appearing inside Resume B workspace after switching', async () => {
+    const aliceId = 'user-alice-async';
+    const gA = makeGraph(aliceId, 'res-async-a', 'br-a', 'Resume Alpha', 'Alpha Summary');
+    const gB = makeGraph(aliceId, 'res-async-b', 'br-b', 'Resume Beta', 'Beta Summary');
+
+    let resolveDelayedA!: (val: any) => void;
+    const delayedPromiseA = new Promise((resolve) => {
+      resolveDelayedA = resolve;
+    });
+
+    vi.spyOn(authApi, 'me').mockResolvedValue({
+      user: { id: aliceId, email: 'alice@async.dev', fullName: 'Alice Async' },
+      csrfToken: 'csrf-async',
+      expiresAt: '2026-12-31T00:00:00.000Z',
+    });
+    vi.spyOn(resumeApi, 'listResumes').mockResolvedValue([gA.resume, gB.resume]);
+    vi.spyOn(resumeApi, 'getResume').mockResolvedValueOnce(gA).mockResolvedValueOnce(gB);
+    vi.spyOn(resumeApi, 'getHistory').mockResolvedValue({
+      resume: gA.resume,
+      branches: gA.branches,
+      rootCommitId: 'commit-1111',
+      commits: [],
+    });
+    vi.spyOn(resumeApi, 'listJdAnalyses').mockResolvedValue([]);
+    vi.spyOn(resumeApi, 'createJdAnalysis').mockReturnValueOnce(delayedPromiseA as any);
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText(/SYNCED WITH POSTGRESQL/i)).toBeInTheDocument());
+
+    // Open JD modal on Resume A and launch analysis (remains in flight)
+    fireEvent.click(screen.getByTitle(/AI Job Description Alignment/i));
+    fireEvent.click(screen.getByRole('button', { name: /Analyze JD Alignment/i }));
+    await waitFor(() => expect(screen.getByText(/Computing JD Alignment/i)).toBeInTheDocument());
+
+    // Close modal & switch workspace to Resume B while Resume A request is still in flight
+    fireEvent.click(screen.getByLabelText(/Close JD Alignment Studio/i));
+    fireEvent.click(screen.getByTitle(/Switch active PostgreSQL resume/i));
+    fireEvent.click(screen.getByText('Resume Beta'));
+    await waitFor(() => expect(screen.getAllByText('Resume Beta').length).toBeGreaterThan(0));
+
+    // Reopen JD modal on Resume B
+    fireEvent.click(screen.getByTitle(/AI Job Description Alignment/i));
+
+    // Delayed response for Resume A resolves NOW
+    resolveDelayedA({
+      id: 'jd-delayed-a',
+      resumeId: 'res-async-a',
+      targetType: 'commit',
+      branchId: 'br-a',
+      commitId: 'commit-1111',
+      draftBaseCommitId: null,
+      evaluatedSnapshot: null,
+      evaluatedSnapshotHash: 'hash-a',
+      evaluatedAt: '2026-12-07T00:00:00.000Z',
+      algorithmVersion: 'jd-alignment-v1',
+      providerName: 'deterministic',
+      modelId: 'deterministic-fallback-v1',
+      fallbackReason: 'api_key_missing',
+      company: 'StaleDelayedCompanyFromA',
+      jobTitle: 'StaleRoleFromA',
+      rawText: 'Required: Go',
+      alignmentScore: 99,
+      requirements: [],
+      scoreBreakdown: {
+        algorithmVersion: 'jd-alignment-v1',
+        disclaimer: 'Heuristic score',
+        insufficientRequirements: false,
+        requiredWeight: 2,
+        preferredWeight: 1,
+        requiredTotal: 1,
+        requiredMatched: 1,
+        requiredPartial: 0,
+        preferredTotal: 0,
+        preferredMatched: 0,
+        preferredPartial: 0,
+        demonstratedCount: 1,
+        mentionedOnlyCount: 0,
+        weightedNumerator: 2,
+        weightedDenominator: 2,
+        overallScore: 99,
+      },
+      matchingBreakdown: [],
+      suggestions: [],
+      createdAt: '2026-12-07T00:00:00.000Z',
+    });
+
+    // Give microtask queue a tick and assert Resume A's delayed payload NEVER appears inside Resume B's modal!
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText(/StaleDelayedCompanyFromA/i)).toBeNull();
+    expect(screen.queryByText('99%')).toBeNull();
+  });
 });
