@@ -148,7 +148,7 @@ export interface ResumeBranch {
   isDefault?: boolean;
 }
 
-export type CommitCategory = 'feat' | 'fix' | 'refactor' | 'ai-opt' | 'merge' | 'initial';
+export type CommitCategory = 'feat' | 'fix' | 'refactor' | 'ai-opt' | 'merge' | 'initial' | 'restore';
 
 export interface ResumeVersion {
   id: string; // e.g. "v1", "v2", "v3", "v4-backend"

@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { API_CORE_SECTION_KEYS, ApiResumeWithGraph } from '../types/api';
 import { MASTER_RESUME_DATA } from '../data/initialData';
-import { fromApiResumeGraph, toApiCreateResumeInput } from './resumeAdapter';
+import {
+  fromApiResumeGraph,
+  toApiCreateResumeInput,
+  toApiUpdateResumeInput,
+} from './resumeAdapter';
 
 describe('resumeAdapter', () => {
   const sampleBackendGraph: ApiResumeWithGraph = {
@@ -242,5 +246,40 @@ describe('resumeAdapter', () => {
         expect((skill as Record<string, unknown>).verifiedEvidence).toBeUndefined();
       }
     }
+  });
+
+  it('toApiUpdateResumeInput preserves existing backend UUIDs, strips temporary UI IDs, and sends explicit clears', () => {
+    const { resumeData } = fromApiResumeGraph(sampleBackendGraph);
+    resumeData.profile.location = '';
+    resumeData.experience.push({
+      id: 'exp-1739999999',
+      company: 'NewCo',
+      role: 'Architect',
+      location: 'Remote',
+      startDate: '2026',
+      endDate: '',
+      current: true,
+      bullets: ['Launched v2 cluster'],
+      techStack: ['Go'],
+    });
+    resumeData.skillCategories[0].skills.push({
+      id: 'skill-temp-1',
+      name: 'Rust',
+      level: 'Proficient',
+    });
+
+    const updatePayload = toApiUpdateResumeInput(
+      resumeData,
+      sampleBackendGraph.headCommit.snapshot
+    );
+
+    expect(updatePayload.personalInfo?.location).toBe('');
+    expect(updatePayload.experience![0].id).toBe('exp-uuid-1');
+    expect(updatePayload.experience![1].id).toBeUndefined();
+    expect(updatePayload.experience![1].company).toBe('NewCo');
+    expect(updatePayload.skillCategories![0].id).toBe('cat-uuid-1');
+    expect(updatePayload.skillCategories![0].skills![0].id).toBe('sk-uuid-1');
+    expect(updatePayload.skillCategories![0].skills![1].id).toBeUndefined();
+    expect(updatePayload.sectionOrder).toContain('custom:custom-uuid-1');
   });
 });

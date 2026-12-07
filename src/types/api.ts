@@ -321,3 +321,168 @@ export interface ApiExtractedDocument {
   text: string;
   characterCount: number;
 }
+
+export interface ApiCommitEntityCounts {
+  experience: number;
+  projects: number;
+  skills: number;
+  education: number;
+}
+
+export interface ApiCommitSummary {
+  id: string;
+  resumeId: string;
+  branchId: string | null;
+  parentCommitIds: string[];
+  message: string;
+  category: ApiCommitEntity['category'];
+  schemaVersion: number;
+  entityCounts: ApiCommitEntityCounts;
+  createdAt: string;
+}
+
+export interface ApiResumeHistoryGraph {
+  resume: ApiResumeSummary;
+  branches: ApiBranchEntity[];
+  commits: ApiCommitSummary[];
+  rootCommitId: string | null;
+}
+
+export interface ApiUpdateLinkInput extends Partial<Omit<ApiLinkItem, 'id'>> {
+  id?: string;
+}
+
+export interface ApiUpdateExperienceInput
+  extends Partial<Omit<ApiExperienceItem, 'id'>> {
+  id?: string;
+}
+
+export interface ApiUpdateEducationInput
+  extends Partial<Omit<ApiEducationItem, 'id'>> {
+  id?: string;
+}
+
+export interface ApiUpdateProjectInput extends Partial<Omit<ApiProjectItem, 'id'>> {
+  id?: string;
+}
+
+export interface ApiUpdateSkillItemInput
+  extends Partial<Omit<ApiSkillItem, 'id'>> {
+  id?: string;
+}
+
+export interface ApiUpdateSkillCategoryInput {
+  id?: string;
+  category?: string;
+  skills?: ApiUpdateSkillItemInput[];
+}
+
+export interface ApiUpdateCertificationInput
+  extends Partial<Omit<ApiCertificationItem, 'id'>> {
+  id?: string;
+}
+
+export interface ApiUpdateAchievementInput
+  extends Partial<Omit<ApiAchievementItem, 'id'>> {
+  id?: string;
+}
+
+export interface ApiUpdatePublicationInput
+  extends Partial<Omit<ApiPublicationItem, 'id'>> {
+  id?: string;
+}
+
+export interface ApiUpdateCustomEntryInput
+  extends Partial<Omit<ApiCustomEntryItem, 'id' | 'links'>> {
+  id?: string;
+  links?: ApiUpdateLinkInput[];
+}
+
+export interface ApiUpdateCustomSectionInput {
+  id?: string;
+  title?: string;
+  entries?: ApiUpdateCustomEntryInput[];
+}
+
+export interface ApiUpdateResumeDataInput {
+  personalInfo?: Partial<ApiPersonalInfo>;
+  summary?: string;
+  links?: ApiUpdateLinkInput[];
+  experience?: ApiUpdateExperienceInput[];
+  education?: ApiUpdateEducationInput[];
+  projects?: ApiUpdateProjectInput[];
+  skillCategories?: ApiUpdateSkillCategoryInput[];
+  certifications?: ApiUpdateCertificationInput[];
+  achievements?: ApiUpdateAchievementInput[];
+  publications?: ApiUpdatePublicationInput[];
+  customSections?: ApiUpdateCustomSectionInput[];
+  sectionOrder?: string[];
+  visibleSections?: Record<string, boolean>;
+}
+
+export interface ApiCreateBranchRequest {
+  name: string;
+  displayName: string;
+  sourceCommitId: string;
+  color?: string;
+  description?: string;
+}
+
+export interface ApiCreateCommitRequest {
+  expectedHeadCommitId: string;
+  message: string;
+  category: 'feat' | 'fix' | 'refactor' | 'ai-opt';
+  data: ApiUpdateResumeDataInput;
+}
+
+export interface ApiRestoreCommitRequest {
+  expectedHeadCommitId: string;
+  message?: string;
+}
+
+export interface ApiCreateCommitResult {
+  branch: ApiBranchEntity;
+  commit: ApiCommitEntity;
+}
+
+export interface ApiStructuralDiffResult {
+  fromCommitId: string;
+  toCommitId: string;
+  fromBranchName: string;
+  toBranchName: string;
+  level1Sections: {
+    sectionKey: string;
+    sectionName: string;
+    status: 'added' | 'removed' | 'modified' | 'unchanged';
+    changeCount: number;
+    summary: string;
+  }[];
+  level2Entities: {
+    sectionKey: string;
+    entityId: string;
+    title: string;
+    status: 'added' | 'removed' | 'modified' | 'unchanged';
+    description: string;
+  }[];
+  level3Attributes: {
+    sectionKey: string;
+    entityTitle: string;
+    attributeName: string;
+    oldValue: string;
+    newValue: string;
+    type: 'text' | 'list_item_add' | 'list_item_remove' | 'tech_stack';
+  }[];
+  level4SemanticMeaning: {
+    sectionKey: string;
+    interpretation: string;
+    confidence: 'High' | 'Medium' | 'Low';
+    impact: string;
+    reasoning: string;
+  }[];
+  stats: {
+    totalAdditions: number;
+    totalDeletions: number;
+    totalModifications: number;
+    semanticShiftScore: number;
+  };
+}

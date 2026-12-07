@@ -1,10 +1,18 @@
 import { apiClient, ApiClient } from './apiClient';
 import type {
+  ApiBranchEntity,
+  ApiCommitEntity,
+  ApiCreateBranchRequest,
+  ApiCreateCommitRequest,
+  ApiCreateCommitResult,
   ApiCreateResumeRequest,
   ApiExtractedDocument,
+  ApiRestoreCommitRequest,
   ApiResumeData,
+  ApiResumeHistoryGraph,
   ApiResumeSummary,
   ApiResumeWithGraph,
+  ApiStructuralDiffResult,
 } from '../types/api';
 
 export function createResumeApi(client: ApiClient = apiClient) {
@@ -13,10 +21,80 @@ export function createResumeApi(client: ApiClient = apiClient) {
       return client.get<ApiResumeSummary[]>('/api/resumes', { signal: options?.signal });
     },
 
-    getResume(resumeId: string, options?: { signal?: AbortSignal }): Promise<ApiResumeWithGraph> {
-      return client.get<ApiResumeWithGraph>(`/api/resumes/${encodeURIComponent(resumeId)}`, {
-        signal: options?.signal,
-      });
+    getResume(
+      resumeId: string,
+      options?: { signal?: AbortSignal; branchId?: string }
+    ): Promise<ApiResumeWithGraph> {
+      const query = options?.branchId
+        ? `?branchId=${encodeURIComponent(options.branchId)}`
+        : '';
+      return client.get<ApiResumeWithGraph>(
+        `/api/resumes/${encodeURIComponent(resumeId)}${query}`,
+        { signal: options?.signal }
+      );
+    },
+
+    getHistory(
+      resumeId: string,
+      options?: { signal?: AbortSignal }
+    ): Promise<ApiResumeHistoryGraph> {
+      return client.get<ApiResumeHistoryGraph>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/history`,
+        { signal: options?.signal }
+      );
+    },
+
+    getCommit(
+      resumeId: string,
+      commitId: string,
+      options?: { signal?: AbortSignal }
+    ): Promise<ApiCommitEntity> {
+      return client.get<ApiCommitEntity>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/commits/${encodeURIComponent(commitId)}`,
+        { signal: options?.signal }
+      );
+    },
+
+    createBranch(resumeId: string, request: ApiCreateBranchRequest): Promise<ApiBranchEntity> {
+      return client.post<ApiBranchEntity>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/branches`,
+        request
+      );
+    },
+
+    createCommit(
+      resumeId: string,
+      branchId: string,
+      request: ApiCreateCommitRequest
+    ): Promise<ApiCreateCommitResult> {
+      return client.post<ApiCreateCommitResult>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/branches/${encodeURIComponent(branchId)}/commits`,
+        request
+      );
+    },
+
+    restoreCommit(
+      resumeId: string,
+      branchId: string,
+      commitId: string,
+      request: ApiRestoreCommitRequest
+    ): Promise<ApiCreateCommitResult> {
+      return client.post<ApiCreateCommitResult>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/branches/${encodeURIComponent(branchId)}/restore/${encodeURIComponent(commitId)}`,
+        request
+      );
+    },
+
+    diffCommits(
+      resumeId: string,
+      fromCommitId: string,
+      toCommitId: string,
+      options?: { signal?: AbortSignal }
+    ): Promise<ApiStructuralDiffResult> {
+      return client.get<ApiStructuralDiffResult>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/diff?from=${encodeURIComponent(fromCommitId)}&to=${encodeURIComponent(toCommitId)}`,
+        { signal: options?.signal }
+      );
     },
 
     createResume(request: ApiCreateResumeRequest): Promise<ApiResumeWithGraph> {

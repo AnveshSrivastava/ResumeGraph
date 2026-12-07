@@ -1,12 +1,24 @@
 import {
   API_CORE_SECTION_KEYS,
+  ApiCommitEntity,
   ApiCoreSectionKey,
   ApiCreateCustomSectionInput,
   ApiCreateLinkInput,
   ApiCreateResumeDataInput,
+  ApiResumeData,
+  ApiResumeHistoryGraph,
   ApiResumeWithGraph,
+  ApiStructuralDiffResult,
+  ApiUpdateCustomSectionInput,
+  ApiUpdateLinkInput,
+  ApiUpdateResumeDataInput,
 } from '../types/api';
-import type { ResumeBranch, ResumeData, ResumeVersion } from '../types/resume';
+import type {
+  ResumeBranch,
+  ResumeData,
+  ResumeVersion,
+  SemanticDiffResult,
+} from '../types/resume';
 
 const CUSTOM_PREFIX = 'custom:';
 const CORE_SET = new Set<string>(API_CORE_SECTION_KEYS);
@@ -18,20 +30,12 @@ function optionalTrimmed(value: string | undefined): string | undefined {
 }
 
 /**
- * Converts a canonical backend ResumeWithGraph (schemaVersion: 2) into the UI workspace model,
- * preserving all backend UUIDs, customSections, links, sectionOrder, and visibleSections.
+ * Converts a canonical backend `ApiResumeData` snapshot into the UI `ResumeData` model.
  */
-export function fromApiResumeGraph(graph: ApiResumeWithGraph): {
-  resumeId: string;
-  branchId: string;
-  versionId: string;
-  branches: ResumeBranch[];
-  versions: ResumeVersion[];
-  resumeData: ResumeData;
-} {
-  const { resume, branches: apiBranches, activeBranch, headCommit } = graph;
-  const snap = headCommit.snapshot;
-
+export function fromApiSnapshotToUiResumeData(
+  snap: ApiResumeData,
+  context: { resumeId: string; branchId: string; versionId: string }
+): ResumeData {
   let github: string | undefined;
   let linkedin: string | undefined;
   let website: string | undefined;
@@ -50,10 +54,10 @@ export function fromApiResumeGraph(graph: ApiResumeWithGraph): {
     }
   }
 
-  const resumeData: ResumeData = {
-    id: resume.id,
-    versionId: headCommit.id,
-    branchId: activeBranch.id,
+  return {
+    id: context.resumeId,
+    versionId: context.versionId,
+    branchId: context.branchId,
     schemaVersion: 2,
     profile: {
       fullName: snap.personalInfo.fullName,
@@ -169,6 +173,48 @@ export function fromApiResumeGraph(graph: ApiResumeWithGraph): {
       ...snap.visibleSections,
     },
   };
+}
+
+export function fromApiCommitEntity(
+  commit: ApiCommitEntity,
+  fallbackBranchId: string
+): ResumeVersion {
+  const effectiveBranchId = commit.branchId ?? fallbackBranchId;
+  return {
+    id: commit.id,
+    branchId: effectiveBranchId,
+    parentVersionIds: [...commit.parentCommitIds],
+    timestamp: commit.createdAt,
+    author: commit.snapshot.personalInfo.fullName,
+    commitMessage: commit.message,
+    changeSummary: [],
+    changeCategory: commit.category,
+    resumeData: fromApiSnapshotToUiResumeData(commit.snapshot, {
+      resumeId: commit.resumeId,
+      branchId: effectiveBranchId,
+      versionId: commit.id,
+    }),
+  };
+}
+
+/**
+ * Converts a canonical backend ResumeWithGraph (schemaVersion: 2) into the UI workspace model,
+ * preserving all backend UUIDs, customSections, links, sectionOrder, and visibleSections.
+ */
+export function fromApiResumeGraph(graph: ApiResumeWithGraph): {
+  resumeId: string;
+  branchId: string;
+  versionId: string;
+  branches: ResumeBranch[];
+  versions: ResumeVersion[];
+  resumeData: ResumeData;
+} {
+  const { resume, branches: apiBranches, activeBranch, headCommit } = graph;
+  const resumeData = fromApiSnapshotToUiResumeData(headCommit.snapshot, {
+    resumeId: resume.id,
+    branchId: activeBranch.id,
+    versionId: headCommit.id,
+  });
 
   const branches: ResumeBranch[] = apiBranches.map((b) => ({
     id: b.id,
@@ -188,10 +234,10 @@ export function fromApiResumeGraph(graph: ApiResumeWithGraph): {
     branchId: headCommit.branchId ?? activeBranch.id,
     parentVersionIds: [...headCommit.parentCommitIds],
     timestamp: headCommit.createdAt,
-    author: snap.personalInfo.fullName,
+    author: headCommit.snapshot.personalInfo.fullName,
     commitMessage: headCommit.message,
     changeSummary: [],
-    changeCategory: headCommit.category === 'restore' ? 'refactor' : headCommit.category,
+    changeCategory: headCommit.category,
     resumeData,
   };
 
@@ -428,5 +474,306 @@ export function toApiCreateResumeInput(uiResume: ResumeData): ApiCreateResumeDat
     customSections,
     sectionOrder,
     visibleSections,
+  };
+}
+
+/**
+ * Converts a UI `ResumeData` draft into `ApiUpdateResumeDataInput` for creating a commit
+ * against a known parent `ApiResumeData` snapshot:
+ * - Preserves backend UUIDs for entities that exist in `baseSnapshot` (maintaining structural diff identity).
+ * - Omits temporary client-generated IDs (e.g. `exp-173...`) so the backend mints real UUIDs.
+ * - Sends cleared empty strings on existing entities so field removals take effect cleanly.
+ */
+export function toApiUpdateResumeInput(
+  uiResume: ResumeData,
+  baseSnapshot: ApiResumeData
+): ApiUpdateResumeDataInput {
+  const existingExpIds = new Set(baseSnapshot.experience.map((e) => e.id));
+  const existingEduIds = new Set(baseSnapshot.education.map((e) => e.id));
+  const existingProjIds = new Set(baseSnapshot.projects.map((p) => p.id));
+  const existingSkillCatMap = new Map(baseSnapshot.skillCategories.map((c) => [c.id, c]));
+  const existingCertIds = new Set(baseSnapshot.certifications.map((c) => c.id));
+  const existingAchIds = new Set(baseSnapshot.achievements.map((a) => a.id));
+  const existingPubIds = new Set(baseSnapshot.publications.map((p) => p.id));
+  const existingCustomMap = new Map(baseSnapshot.customSections.map((cs) => [cs.id, cs]));
+
+  const newCustomIdToIndex = new Map<string, number>();
+  let nextNewCustomIdx = 0;
+
+  const customSections: ApiUpdateCustomSectionInput[] = (uiResume.customSections ?? []).map(
+    (cs, idx) => {
+      const matchedCustom = existingCustomMap.get(cs.id);
+      if (!matchedCustom && cs.id) {
+        newCustomIdToIndex.set(`${CUSTOM_PREFIX}${cs.id}`, nextNewCustomIdx++);
+      }
+      const existingEntries = new Map((matchedCustom?.entries ?? []).map((e) => [e.id, e]));
+
+      return {
+        ...(matchedCustom ? { id: cs.id } : {}),
+        title: cs.title.trim() || `Custom Section ${idx + 1}`,
+        entries: cs.entries.map((entry) => {
+          const matchedEntry = existingEntries.get(entry.id);
+          const existingEntryLinks = new Set((matchedEntry?.links ?? []).map((l) => l.id));
+          return {
+            ...(matchedEntry ? { id: entry.id } : {}),
+            title: entry.title.trim() || 'Entry',
+            subtitle: entry.subtitle ?? '',
+            description: entry.description ?? '',
+            date: entry.date ?? '',
+            startDate: entry.startDate ?? '',
+            endDate: entry.endDate ?? '',
+            ...(entry.isCurrent !== undefined ? { isCurrent: entry.isCurrent } : {}),
+            location: entry.location ?? '',
+            highlights: [...entry.highlights],
+            technologies: [...entry.technologies],
+            links: entry.links
+              .filter((l) => l.label.trim().length > 0 && l.url.trim().length > 0)
+              .map((l) => ({
+                ...(existingEntryLinks.has(l.id) ? { id: l.id } : {}),
+                label: l.label.trim(),
+                url: l.url.trim(),
+              })),
+          };
+        }),
+      };
+    }
+  );
+
+  const usedLinkIds = new Set<string>();
+  const links: ApiUpdateLinkInput[] = [];
+  const pushUpdateLink = (label: string, url: string | undefined) => {
+    const cleanUrl = optionalTrimmed(url);
+    const cleanLabel = label.trim();
+    if (!cleanUrl || !cleanLabel) return;
+    if (links.some((l) => l.label === cleanLabel && l.url === cleanUrl)) return;
+
+    const matched = baseSnapshot.links.find(
+      (existing) =>
+        !usedLinkIds.has(existing.id) &&
+        existing.label.trim().toLowerCase() === cleanLabel.toLowerCase()
+    );
+    if (matched) {
+      usedLinkIds.add(matched.id);
+    }
+    links.push({
+      ...(matched ? { id: matched.id } : {}),
+      label: cleanLabel,
+      url: cleanUrl,
+    });
+  };
+
+  const existingWebsiteLink = (uiResume.links ?? baseSnapshot.links).find((l) => {
+    const lbl = l.label.trim().toLowerCase();
+    return (
+      (lbl === 'website' || lbl === 'portfolio') &&
+      l.url === optionalTrimmed(uiResume.profile.website)
+    );
+  });
+
+  pushUpdateLink(existingWebsiteLink?.label ?? 'Website', uiResume.profile.website);
+  pushUpdateLink('GitHub', uiResume.profile.github);
+  pushUpdateLink('LinkedIn', uiResume.profile.linkedin);
+  for (const custom of uiResume.profile.customLinks ?? []) {
+    pushUpdateLink(custom.label, custom.url);
+  }
+
+  const mapRefForUpdate = (key: string): string | null => {
+    if (CORE_SET.has(key)) return key;
+    if (key.startsWith(CUSTOM_PREFIX)) {
+      const id = key.slice(CUSTOM_PREFIX.length);
+      if (existingCustomMap.has(id)) return key;
+      if (newCustomIdToIndex.has(key)) {
+        return `custom-index:${newCustomIdToIndex.get(key)}`;
+      }
+    }
+    return null;
+  };
+
+  const sectionOrder: string[] = [];
+  const seenOrder = new Set<string>();
+  for (const rawKey of uiResume.sectionOrder ?? []) {
+    const mapped = mapRefForUpdate(rawKey);
+    if (mapped && !seenOrder.has(mapped)) {
+      seenOrder.add(mapped);
+      sectionOrder.push(mapped);
+    }
+  }
+  for (const coreKey of API_CORE_SECTION_KEYS as readonly ApiCoreSectionKey[]) {
+    if (!seenOrder.has(coreKey)) {
+      seenOrder.add(coreKey);
+      sectionOrder.push(coreKey);
+    }
+  }
+  for (const cs of existingCustomMap.values()) {
+    const stillExists = (uiResume.customSections ?? []).some((u) => u.id === cs.id);
+    const ref = `${CUSTOM_PREFIX}${cs.id}`;
+    if (stillExists && !seenOrder.has(ref)) {
+      seenOrder.add(ref);
+      sectionOrder.push(ref);
+    }
+  }
+  for (const ref of newCustomIdToIndex.values()) {
+    const placeholder = `custom-index:${ref}`;
+    if (!seenOrder.has(placeholder)) {
+      seenOrder.add(placeholder);
+      sectionOrder.push(placeholder);
+    }
+  }
+
+  const visibleSections: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(uiResume.visibleSections ?? {})) {
+    const mapped = mapRefForUpdate(k);
+    if (mapped && typeof v === 'boolean') {
+      visibleSections[mapped] = v;
+    }
+  }
+
+  return {
+    personalInfo: {
+      fullName: uiResume.profile.fullName.trim() || 'Untitled Candidate',
+      headline: uiResume.profile.title.trim(),
+      email: uiResume.profile.email.trim(),
+      phone: uiResume.profile.phone.trim(),
+      location: uiResume.profile.location.trim(),
+    },
+    summary: uiResume.summary.text ?? '',
+    links,
+    experience: uiResume.experience
+      .filter((exp) => exp.company.trim().length > 0 || exp.role.trim().length > 0)
+      .map((exp) => ({
+        ...(existingExpIds.has(exp.id) ? { id: exp.id } : {}),
+        company: exp.company.trim() || 'Organization',
+        position: exp.role.trim() || 'Contributor',
+        location: exp.location.trim(),
+        startDate: exp.startDate.trim(),
+        endDate: exp.endDate.trim(),
+        isCurrent: Boolean(exp.current),
+        description: exp.description !== undefined ? exp.description.trim() : '',
+        highlights: [...exp.bullets],
+        technologies: [...exp.techStack],
+      })),
+    education: uiResume.education
+      .filter((edu) => edu.institution.trim().length > 0)
+      .map((edu) => ({
+        ...(existingEduIds.has(edu.id) ? { id: edu.id } : {}),
+        institution: edu.institution.trim(),
+        degree: edu.degree.trim(),
+        fieldOfStudy: edu.fieldOfStudy.trim(),
+        location: edu.location.trim(),
+        startDate: edu.startDate.trim(),
+        endDate: edu.endDate.trim(),
+        isCurrent: Boolean(edu.isCurrent),
+        grade: edu.gpa ? edu.gpa.trim() : '',
+        description: edu.description ? edu.description.trim() : '',
+        honors: [...(edu.honors ?? [])],
+        coursework: [...(edu.coursework ?? [])],
+      })),
+    projects: uiResume.projects
+      .filter((proj) => proj.name.trim().length > 0)
+      .map((proj) => ({
+        ...(existingProjIds.has(proj.id) ? { id: proj.id } : {}),
+        name: proj.name.trim(),
+        tagline: proj.tagline.trim(),
+        role: proj.role ? proj.role.trim() : '',
+        url: proj.url ? proj.url.trim() : '',
+        githubUrl: proj.githubUrl ? proj.githubUrl.trim() : '',
+        startDate: proj.startDate ? proj.startDate.trim() : '',
+        endDate: proj.endDate ? proj.endDate.trim() : '',
+        isCurrent: Boolean(proj.isCurrent),
+        description: proj.description ? proj.description.trim() : '',
+        highlights: [...proj.bullets],
+        technologies: [...proj.techStack],
+        metrics: [...(proj.metrics ?? [])],
+      })),
+    skillCategories: uiResume.skillCategories
+      .filter((cat) => cat.categoryName.trim().length > 0)
+      .map((cat) => {
+        const matchedCat = existingSkillCatMap.get(cat.id);
+        const existingSkillIds = new Set((matchedCat?.skills ?? []).map((s) => s.id));
+        return {
+          ...(matchedCat ? { id: cat.id } : {}),
+          category: cat.categoryName.trim(),
+          skills: cat.skills
+            .filter((s) => s.name.trim().length > 0)
+            .map((s) => ({
+              ...(s.id && existingSkillIds.has(s.id) ? { id: s.id } : {}),
+              name: s.name.trim(),
+              ...(s.level !== undefined ? { level: s.level } : {}),
+            })),
+        };
+      }),
+    certifications: uiResume.certifications
+      .filter((cert) => cert.name.trim().length > 0)
+      .map((cert) => ({
+        ...(existingCertIds.has(cert.id) ? { id: cert.id } : {}),
+        name: cert.name.trim(),
+        issuer: cert.issuer.trim(),
+        issueDate: cert.issueDate.trim(),
+        expiryDate: cert.expiryDate ? cert.expiryDate.trim() : '',
+        url: cert.credentialUrl ? cert.credentialUrl.trim() : '',
+        credentialId: cert.credentialId ? cert.credentialId.trim() : '',
+      })),
+    achievements: uiResume.achievements
+      .filter((ach) => ach.title.trim().length > 0)
+      .map((ach) => ({
+        ...(existingAchIds.has(ach.id) ? { id: ach.id } : {}),
+        title: ach.title.trim(),
+        issuer: ach.issuer ? ach.issuer.trim() : '',
+        date: ach.date ? ach.date.trim() : '',
+        description: ach.description.trim(),
+        metric: ach.metric ? ach.metric.trim() : '',
+      })),
+    publications: uiResume.publications
+      .filter((pub) => pub.title.trim().length > 0)
+      .map((pub) => ({
+        ...(existingPubIds.has(pub.id) ? { id: pub.id } : {}),
+        title: pub.title.trim(),
+        publisher: pub.publisher.trim(),
+        date: pub.date.trim(),
+        url: pub.url ? pub.url.trim() : '',
+        authors: [...(pub.authors ?? [])],
+      })),
+    customSections,
+    sectionOrder,
+    visibleSections,
+  };
+}
+
+export function fromApiHistoryToVersions(
+  history: ApiResumeHistoryGraph,
+  authorName: string,
+  fallbackResumeData: ResumeData,
+  loadedCommitsById: Record<string, ResumeData> = {}
+): ResumeVersion[] {
+  return history.commits.map((c) => {
+    const cachedSnap = loadedCommitsById[c.id];
+    const counts = c.entityCounts;
+    return {
+      id: c.id,
+      branchId: c.branchId ?? history.branches[0]?.id ?? '',
+      parentVersionIds: [...c.parentCommitIds],
+      timestamp: c.createdAt,
+      author: authorName,
+      commitMessage: c.message,
+      changeSummary: [
+        `${counts.experience} role(s), ${counts.projects} project(s), ${counts.skills} skill(s), ${counts.education} education`,
+      ],
+      changeCategory: c.category,
+      resumeData: cachedSnap ?? fallbackResumeData,
+    };
+  });
+}
+
+export function fromApiStructuralDiff(diff: ApiStructuralDiffResult): SemanticDiffResult {
+  return {
+    fromVersionId: diff.fromCommitId,
+    toVersionId: diff.toCommitId,
+    fromBranchName: diff.fromBranchName,
+    toBranchName: diff.toBranchName,
+    level1_sections: diff.level1Sections,
+    level2_entities: diff.level2Entities,
+    level3_attributes: diff.level3Attributes,
+    level4_semanticMeaning: diff.level4SemanticMeaning,
+    stats: diff.stats,
   };
 }

@@ -8,6 +8,13 @@ import {
   structureResumeRequestSchema,
   uuidParamSchema,
 } from '../schemas/resume.schema';
+import {
+  createBranchRequestSchema,
+  createCommitRequestSchema,
+  diffCommitsQuerySchema,
+  getResumeQuerySchema,
+  restoreCommitRequestSchema,
+} from '../schemas/versionControl.schema';
 import { AppError } from '../middlewares/errorHandler';
 
 /**
@@ -134,7 +141,8 @@ export function createResumeController(
       try {
         const userId = requireAuthenticatedUserId(req);
         const resumeId = uuidParamSchema.parse(req.params.id);
-        const result = await resSvc.getResumeById(resumeId, userId);
+        const query = getResumeQuerySchema.parse(req.query);
+        const result = await resSvc.getResumeById(resumeId, userId, query.branchId);
 
         if (!result) {
           throw new AppError(`Resume not found with id: ${resumeId}`, 404);
@@ -143,6 +151,138 @@ export function createResumeController(
         res.status(200).json({
           success: true,
           data: result,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    getResumeHistoryHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const history = await resSvc.getResumeHistory(resumeId, userId);
+
+        res.status(200).json({
+          success: true,
+          data: history,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    getCommitByIdHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const commitId = uuidParamSchema.parse(req.params.commitId);
+        const commit = await resSvc.getCommitById(resumeId, commitId, userId);
+
+        if (!commit) {
+          throw new AppError(`Commit not found with id: ${commitId}`, 404, undefined, 'COMMIT_NOT_FOUND');
+        }
+
+        res.status(200).json({
+          success: true,
+          data: commit,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    createBranchHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const validated = createBranchRequestSchema.parse(req.body);
+        const branch = await resSvc.createBranch(resumeId, userId, validated);
+
+        res.status(201).json({
+          success: true,
+          data: branch,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    createCommitHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const branchId = uuidParamSchema.parse(req.params.branchId);
+        const validated = createCommitRequestSchema.parse(req.body);
+        const result = await resSvc.createCommit(resumeId, branchId, userId, validated);
+
+        res.status(201).json({
+          success: true,
+          data: result,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    restoreCommitHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const branchId = uuidParamSchema.parse(req.params.branchId);
+        const commitId = uuidParamSchema.parse(req.params.commitId);
+        const validated = restoreCommitRequestSchema.parse(req.body);
+        const result = await resSvc.restoreCommit(
+          resumeId,
+          branchId,
+          commitId,
+          userId,
+          validated
+        );
+
+        res.status(201).json({
+          success: true,
+          data: result,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    diffCommitsHandler: async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        const userId = requireAuthenticatedUserId(req);
+        const resumeId = uuidParamSchema.parse(req.params.id);
+        const query = diffCommitsQuerySchema.parse(req.query);
+        const diff = await resSvc.diffCommits(resumeId, query.from, query.to, userId);
+
+        res.status(200).json({
+          success: true,
+          data: diff,
         });
       } catch (error) {
         next(error);

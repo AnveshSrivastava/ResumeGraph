@@ -293,3 +293,104 @@ export interface ResumeWithGraph {
   activeBranch: BranchEntity;
   headCommit: CommitEntity;
 }
+
+export interface CommitEntityCounts {
+  experience: number;
+  projects: number;
+  skills: number;
+  education: number;
+}
+
+export interface CommitSummary {
+  id: string;
+  resumeId: string;
+  branchId: string | null;
+  parentCommitIds: string[];
+  message: string;
+  category: CommitCategory;
+  schemaVersion: number;
+  entityCounts: CommitEntityCounts;
+  createdAt: Date;
+}
+
+export interface ResumeHistoryGraph {
+  resume: ResumeSummary;
+  branches: BranchEntity[];
+  commits: CommitSummary[];
+  rootCommitId: string | null;
+}
+
+export interface CreateBranchInput {
+  name: string;
+  displayName: string;
+  sourceCommitId: string;
+  color?: string;
+  description?: string;
+}
+
+export interface CreateCommitInput {
+  expectedHeadCommitId: string;
+  message: string;
+  category: 'feat' | 'fix' | 'refactor' | 'ai-opt';
+  data: UpdateResumeDataInput;
+}
+
+export interface RestoreCommitInput {
+  expectedHeadCommitId: string;
+  message?: string;
+}
+
+export interface CreateCommitResult {
+  branch: BranchEntity;
+  commit: CommitEntity;
+}
+
+export interface StructuralDiffSection {
+  sectionKey: string;
+  sectionName: string;
+  status: 'added' | 'removed' | 'modified' | 'unchanged';
+  changeCount: number;
+  summary: string;
+}
+
+export interface StructuralDiffEntity {
+  sectionKey: string;
+  entityId: string;
+  title: string;
+  status: 'added' | 'removed' | 'modified' | 'unchanged';
+  description: string;
+}
+
+export interface StructuralDiffAttribute {
+  sectionKey: string;
+  entityTitle: string;
+  attributeName: string;
+  oldValue: string;
+  newValue: string;
+  type: 'text' | 'list_item_add' | 'list_item_remove' | 'tech_stack';
+}
+
+export interface StructuralDiffSemanticInsight {
+  sectionKey: string;
+  interpretation: string;
+  confidence: 'High' | 'Medium' | 'Low';
+  impact: string;
+  reasoning: string;
+}
+
+export interface StructuralDiffResult {
+  fromCommitId: string;
+  toCommitId: string;
+  fromBranchName: string;
+  toBranchName: string;
+  level1Sections: StructuralDiffSection[];
+  level2Entities: StructuralDiffEntity[];
+  level3Attributes: StructuralDiffAttribute[];
+  level4SemanticMeaning: StructuralDiffSemanticInsight[];
+  stats: {
+    totalAdditions: number;
+    totalDeletions: number;
+    totalModifications: number;
+    semanticShiftScore: number;
+  };
+}

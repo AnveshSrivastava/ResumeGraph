@@ -8,6 +8,7 @@ import { resumeApi } from './services/resumeApi';
 import { ApiResumeWithGraph } from './types/api';
 import { MASTER_RESUME_DATA } from './data/initialData';
 import { buildDraftStorageKey, saveUnsavedDraft } from './utils/draftStorage';
+import { ApiError } from './services/apiClient';
 
 function makeGraph(
   userId: string,
@@ -314,5 +315,207 @@ describe('Protected App Integration Workflow', () => {
       expect(screen.getAllByText(/Bob Server Resume/i).length).toBeGreaterThanOrEqual(1)
     );
     expect(screen.queryByText(/Alice Imported/i)).toBeNull();
+  });
+
+  it('commits edits, handles 409 STALE_HEAD by preserving draft, creates/switches branches, views DAG & diff, and keeps Merge disabled', async () => {
+    const aliceId = 'user-alice';
+    const resumeId = 'res-vc-1';
+    const mainBranchId = 'branch-main-1';
+    const aiBranchId = 'branch-ai-1';
+    const c1Graph = makeGraph(aliceId, resumeId, mainBranchId, 'Alice VC', 'Initial summary');
+    const c2Graph: ApiResumeWithGraph = {
+      ...c1Graph,
+      branches: [
+        { ...c1Graph.activeBranch, headCommitId: 'commit-2222' },
+      ],
+      activeBranch: { ...c1Graph.activeBranch, headCommitId: 'commit-2222' },
+      headCommit: {
+        ...c1Graph.headCommit,
+        id: 'commit-2222',
+        parentCommitIds: ['commit-1111'],
+        message: 'Second remote commit',
+        category: 'feat',
+        snapshot: {
+          ...c1Graph.headCommit.snapshot,
+          summary: 'Remote summary from another tab',
+        },
+      },
+    };
+    const c3Graph: ApiResumeWithGraph = {
+      ...c2Graph,
+      branches: [
+        { ...c2Graph.activeBranch, headCommitId: 'commit-3333' },
+      ],
+      activeBranch: { ...c2Graph.activeBranch, headCommitId: 'commit-3333' },
+      headCommit: {
+        ...c2Graph.headCommit,
+        id: 'commit-3333',
+        parentCommitIds: ['commit-2222'],
+        message: 'Committed after refresh',
+        category: 'ai-opt',
+        snapshot: {
+          ...c1Graph.headCommit.snapshot,
+          summary: 'Alice local draft edit',
+        },
+      },
+    };
+    const aiBranchEntity = {
+      id: aiBranchId,
+      resumeId,
+      name: 'ai-ml',
+      displayName: 'AI / ML',
+      color: '#264634',
+      description: 'AI track',
+      headCommitId: 'commit-3333',
+      isDefault: false,
+      createdAt: '2026-12-02T00:00:00.000Z',
+      updatedAt: '2026-12-02T00:00:00.000Z',
+    };
+    const aiBranchGraph: ApiResumeWithGraph = {
+      ...c3Graph,
+      branches: [c3Graph.activeBranch, aiBranchEntity],
+      activeBranch: aiBranchEntity,
+    };
+
+    vi.spyOn(authApi, 'me').mockResolvedValueOnce({
+      user: { id: aliceId, email: 'alice@example.com', fullName: 'Alice' },
+      csrfToken: 'csrf-alice',
+      expiresAt: '2026-12-31T00:00:00.000Z',
+    });
+    vi.spyOn(resumeApi, 'listResumes').mockResolvedValueOnce([c1Graph.resume]);
+    vi.spyOn(resumeApi, 'getResume')
+      .mockResolvedValueOnce(c1Graph)
+      .mockResolvedValueOnce(c2Graph) // refresh stale head
+      .mockResolvedValueOnce(c3Graph) // post-commit reload
+      .mockResolvedValueOnce(aiBranchGraph); // branch creation load
+    vi.spyOn(resumeApi, 'getHistory').mockResolvedValue({
+      resume: c3Graph.resume,
+      branches: [c3Graph.activeBranch, aiBranchEntity],
+      rootCommitId: 'commit-1111',
+      commits: [
+        {
+          id: 'commit-1111',
+          resumeId,
+          branchId: mainBranchId,
+          parentCommitIds: [],
+          message: 'Initial commit',
+          category: 'initial',
+          schemaVersion: 2,
+          entityCounts: { experience: 0, projects: 0, skills: 0, education: 0 },
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
+        {
+          id: 'commit-3333',
+          resumeId,
+          branchId: mainBranchId,
+          parentCommitIds: ['commit-2222'],
+          message: 'Committed after refresh',
+          category: 'ai-opt',
+          schemaVersion: 2,
+          entityCounts: { experience: 0, projects: 0, skills: 0, education: 0 },
+          createdAt: '2026-12-02T00:00:00.000Z',
+        },
+      ],
+    });
+    const commitSpy = vi
+      .spyOn(resumeApi, 'createCommit')
+      .mockRejectedValueOnce(
+        new ApiError(409, 'STALE_HEAD', 'Branch head has moved.', {
+          expectedHeadCommitId: 'commit-1111',
+          actualHeadCommitId: 'commit-2222',
+        })
+      )
+      .mockResolvedValueOnce({
+        branch: c3Graph.activeBranch,
+        commit: c3Graph.headCommit,
+      });
+    const createBranchSpy = vi
+      .spyOn(resumeApi, 'createBranch')
+      .mockResolvedValueOnce(aiBranchEntity);
+    const diffSpy = vi.spyOn(resumeApi, 'diffCommits').mockResolvedValueOnce({
+      fromCommitId: 'commit-1111',
+      toCommitId: 'commit-3333',
+      fromBranchName: 'main',
+      toBranchName: 'main',
+      level1Sections: [
+        {
+          sectionKey: 'summary',
+          sectionName: 'Executive Summary',
+          status: 'modified',
+          changeCount: 1,
+          summary: 'Summary narrative updated',
+        },
+      ],
+      level2Entities: [],
+      level3Attributes: [
+        {
+          sectionKey: 'summary',
+          entityTitle: 'Executive Summary',
+          attributeName: 'Summary Text',
+          oldValue: 'Initial summary',
+          newValue: 'Alice local draft edit',
+          type: 'text',
+        },
+      ],
+      level4SemanticMeaning: [],
+      stats: { totalAdditions: 0, totalDeletions: 0, totalModifications: 1, semanticShiftScore: 15 },
+    });
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText(/SYNCED WITH POSTGRESQL/i)).toBeInTheDocument());
+
+    // Confirm Three-way Merge remains disabled for Phase 5
+    const mergeBtn = screen.getByRole('button', { name: /Merge/i });
+    expect(mergeBtn).toBeDisabled();
+
+    // Edit summary -> creates local draft
+    fireEvent.click(screen.getByRole('button', { name: /Summary/i }));
+    fireEvent.change(screen.getByDisplayValue('Initial summary'), {
+      target: { value: 'Alice local draft edit' },
+    });
+    await waitFor(() => expect(screen.getByText(/UNSAVED LOCAL DRAFT/i)).toBeInTheDocument());
+
+    // Open CommitModal -> first attempt hits 409 STALE_HEAD
+    fireEvent.click(screen.getByRole('button', { name: /Commit \*/i }));
+    fireEvent.change(screen.getByLabelText(/Commit Message/i), {
+      target: { value: 'Committed after refresh' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Snapshot & Commit/i }));
+
+    await waitFor(() => expect(screen.getByText(/Stale Head Detected/i)).toBeInTheDocument());
+
+    // Refresh Branch Head -> preserves local edit intact and clears stale warning
+    fireEvent.click(screen.getByRole('button', { name: /Refresh Branch Head \(Keep Draft\)/i }));
+    await waitFor(() => expect(screen.queryByText(/Stale Head Detected/i)).toBeNull());
+    expect(screen.getByDisplayValue('Alice local draft edit')).toBeInTheDocument();
+
+    // Retry commit onto refreshed HEAD (commit-2222)
+    fireEvent.change(screen.getByLabelText(/Commit Message/i), {
+      target: { value: 'Committed after refresh' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Snapshot & Commit/i }));
+    await waitFor(() => expect(commitSpy).toHaveBeenCalledTimes(2));
+    expect(commitSpy.mock.calls[1][2].expectedHeadCommitId).toBe('commit-2222');
+    await waitFor(() => expect(screen.getByText(/SYNCED WITH POSTGRESQL/i)).toBeInTheDocument());
+
+    // Create new branch via Header branch menu -> Manage / Fork
+    fireEvent.click(screen.getByTitle(/Switch active branch or fork a new branch/i));
+    fireEvent.click(screen.getByText(/Manage \/ Fork/i));
+    fireEvent.change(screen.getByLabelText(/Branch Slug/i), { target: { value: 'ai-ml' } });
+    fireEvent.change(screen.getByLabelText(/Display Title/i), { target: { value: 'AI / ML' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create & Checkout Branch/i }));
+    await waitFor(() => expect(createBranchSpy).toHaveBeenCalledTimes(1));
+
+    // Open History Graph modal -> Diff vs HEAD -> opens SemanticDiffViewer powered by diffCommits API
+    fireEvent.click(screen.getByTitle(/Open Version History Graph/i));
+    await waitFor(() => expect(screen.getByText(/Resume Version Control Graph/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Diff vs HEAD/i }));
+    await waitFor(() => expect(diffSpy).toHaveBeenCalledTimes(1));
+    expect(screen.getByText(/Hierarchical Semantic Diff Engine/i)).toBeInTheDocument();
   });
 });

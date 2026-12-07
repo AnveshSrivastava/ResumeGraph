@@ -44,6 +44,11 @@ interface HeaderProps {
   branches: ResumeBranch[];
   currentBranch: ResumeBranch;
   currentVersion: ResumeVersion;
+  totalCommitsCount: number;
+  onSelectBranch: (branchId: string) => void;
+  onOpenBranchManager: () => void;
+  onOpenCommitModal: () => void;
+  onOpenVersionTree: () => void;
   onOpenJdModal: () => void;
   onOpenAnalytics: () => void;
   onOpenTracker: () => void;
@@ -71,9 +76,14 @@ export const Header: React.FC<HeaderProps> = ({
   onLogout,
   onLogoutAll,
   isBusy = false,
-  branches: _branches,
+  branches,
   currentBranch,
   currentVersion,
+  totalCommitsCount,
+  onSelectBranch,
+  onOpenBranchManager,
+  onOpenCommitModal,
+  onOpenVersionTree,
   onOpenJdModal,
   onOpenResearch,
   onOpenOnboarding,
@@ -86,6 +96,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenMilestoneModal
 }) => {
   const [resumeMenuOpen, setResumeMenuOpen] = React.useState(false);
+  const [branchMenuOpen, setBranchMenuOpen] = React.useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
@@ -248,8 +259,8 @@ export const Header: React.FC<HeaderProps> = ({
           className="hidden"
         />
 
-        {/* PostgreSQL Resume Switcher & Save Controls */}
-        <div className="flex items-center gap-2">
+        {/* PostgreSQL Resume Switcher, Branch Selector & Commit Controls */}
+        <div className="flex items-center gap-2 flex-wrap">
           {/* Owned Resumes Dropdown */}
           <div className="relative">
             <button
@@ -257,12 +268,9 @@ export const Header: React.FC<HeaderProps> = ({
               className="flex items-center gap-2 px-3 py-1.5 bg-[#FAF8F5] border border-[#121212] hover:bg-[#EAE6DC] text-xs font-mono text-[#121212] transition-all shadow-[2px_2px_0px_0px_#121212] cursor-pointer"
               title="Switch active PostgreSQL resume or create/import a new one"
             >
-              <GitBranch className="w-3.5 h-3.5 text-[#121212]" />
-              <span className="font-mono font-bold text-[#121212] max-w-[140px] truncate">
+              <Layers className="w-3.5 h-3.5 text-[#121212]" />
+              <span className="font-mono font-bold text-[#121212] max-w-[130px] truncate">
                 {resumes.find((r) => r.id === activeResumeId)?.title || currentBranch.name}
-              </span>
-              <span className="text-[#121212]/60 text-[10px] font-sans hidden lg:inline uppercase tracking-wider">
-                ({currentBranch.name})
               </span>
               <ChevronDown className="w-3 h-3 text-[#121212]/70 ml-0.5" />
             </button>
@@ -345,20 +353,116 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </div>
 
-          {/* Root Commit ID (Read-Only in Phase 3) */}
-          <span
-            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] border border-[#121212]/40 text-xs font-mono text-[#121212]/80"
-            title={`Backend commit ${currentVersion.id} (Branch/commit creation arrives in Phase 4)`}
+          {/* Active Branch Switcher */}
+          <div className="relative">
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => setBranchMenuOpen(!branchMenuOpen)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] border border-[#121212] hover:bg-[#EAE6DC] text-xs font-mono text-[#121212] transition-all shadow-[2px_2px_0px_0px_#121212] cursor-pointer disabled:opacity-60"
+              title="Switch active branch or fork a new branch"
+            >
+              <span
+                className="w-2 h-2 border border-[#121212] shrink-0"
+                style={{ backgroundColor: currentBranch.color }}
+              />
+              <GitBranch className="w-3.5 h-3.5 text-[#121212]" />
+              <span className="font-bold max-w-[110px] truncate">{currentBranch.name}</span>
+              <ChevronDown className="w-3 h-3 text-[#121212]/70" />
+            </button>
+
+            {branchMenuOpen && (
+              <div
+                className="absolute left-0 mt-1.5 w-64 bg-[#FAF8F5] border border-[#121212] shadow-[4px_4px_0px_0px_#121212] z-50 py-1.5 animate-fadeIn"
+                onMouseLeave={() => setBranchMenuOpen(false)}
+              >
+                <div className="px-3 py-2 text-[10px] font-sans font-bold uppercase tracking-[0.2em] text-[#121212] border-b border-[#121212] flex justify-between items-center bg-[#F4F1EA]">
+                  <span>Branches ({branches.length})</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBranchMenuOpen(false);
+                      onOpenBranchManager();
+                    }}
+                    className="text-[#121212] hover:underline flex items-center gap-1 font-sans text-[10px] font-bold cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" /> Manage / Fork
+                  </button>
+                </div>
+
+                <div className="max-h-52 overflow-y-auto py-1">
+                  {branches.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setBranchMenuOpen(false);
+                        if (b.id !== currentBranch.id) {
+                          onSelectBranch(b.id);
+                        }
+                      }}
+                      className={`w-full text-left px-3 py-2 flex items-center justify-between text-xs cursor-pointer ${
+                        b.id === currentBranch.id
+                          ? 'bg-[#121212] text-[#F4F1EA]'
+                          : 'text-[#121212] hover:bg-[#EAE6DC]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 font-mono font-bold truncate">
+                        <span
+                          className="w-2 h-2 border border-current shrink-0"
+                          style={{ backgroundColor: b.color }}
+                        />
+                        <span className="truncate">{b.name}</span>
+                      </span>
+                      {b.id === currentBranch.id && (
+                        <span className="text-[9px] font-mono border border-[#F4F1EA] px-1">
+                          HEAD
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* History / Version Graph Trigger */}
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={onOpenVersionTree}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#EAE6DC] border border-[#121212] text-xs font-mono text-[#121212] shadow-[2px_2px_0px_0px_#121212] cursor-pointer disabled:opacity-60"
+            title={`Open Version History Graph (HEAD: ${currentVersion.id})`}
           >
-            <GitCommit className="w-3.5 h-3.5 text-[#121212]/70" />
+            <GitCommit className="w-3.5 h-3.5 text-[#121212]" />
             <span className="font-bold">{currentVersion.id.slice(0, 8)}</span>
-          </span>
+            <span className="text-[10px] text-[#121212]/60 hidden xl:inline">
+              ({totalCommitsCount})
+            </span>
+          </button>
+
+          {/* Commit Changes CTA */}
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={onOpenCommitModal}
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-sans font-bold uppercase tracking-[0.1em] border border-[#121212] transition-all shadow-[2px_2px_0px_0px_#121212] cursor-pointer disabled:opacity-60 ${
+              hasUncommittedChanges
+                ? 'bg-[#264634] text-[#F4F1EA] hover:bg-[#1b3225]'
+                : 'bg-[#FAF8F5] hover:bg-[#EAE6DC] text-[#121212]'
+            }`}
+            title="Commit working changes to current branch in PostgreSQL"
+          >
+            <GitCommit className="w-3.5 h-3.5" />
+            <span>{hasUncommittedChanges ? 'Commit *' : 'Commit'}</span>
+          </button>
 
           {/* Save as New Resume (explicit independent entity creation, never commits to active resume) */}
           <button
             disabled={isBusy}
             onClick={onSaveAsNewResume}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-sans font-bold uppercase tracking-[0.1em] border border-[#121212] bg-[#FAF8F5] hover:bg-[#EAE6DC] text-[#121212] transition-all shadow-[2px_2px_0px_0px_#121212] cursor-pointer disabled:opacity-60"
+            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 text-xs font-sans font-bold uppercase tracking-[0.1em] border border-[#121212] bg-[#FAF8F5] hover:bg-[#EAE6DC] text-[#121212] transition-all shadow-[2px_2px_0px_0px_#121212] cursor-pointer disabled:opacity-60"
             title="Create an independent new resume in PostgreSQL from current content"
           >
             <Save className="w-3.5 h-3.5" />
@@ -439,17 +543,17 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
 
-        {/* Action Tools: JD AI Optimization (Merge arrives in Phase 4) */}
+        {/* Action Tools: JD AI Optimization (Three-Way Merge arrives in Phase 5) */}
         <div className="flex items-center gap-2">
           <button
             disabled
             className="flex items-center gap-1.5 px-3 py-1.5 bg-[#FAF8F5]/60 text-[#121212]/45 border border-[#121212]/30 text-xs font-sans font-bold uppercase tracking-[0.1em] cursor-not-allowed"
-            title="3-Way Semantic Branch Merge is scheduled for Phase 4"
+            title="3-Way Semantic Branch Merge is scheduled for Phase 5"
           >
             <GitMerge className="w-3.5 h-3.5" />
             <span>Merge</span>
             <span className="text-[8px] font-mono uppercase px-1 py-0.2 bg-[#121212]/10 text-[#121212]/60 border border-[#121212]/20">
-              P4
+              P5
             </span>
           </button>
 

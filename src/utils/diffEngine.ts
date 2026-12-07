@@ -4,14 +4,18 @@ import {
   DiffLevel1Section,
   DiffLevel2Entity,
   DiffLevel3Attribute,
-  DiffLevel4SemanticMeaning
+  DiffLevel4SemanticMeaning,
 } from '../types/resume';
 
+/**
+ * Computes a local structural & semantic diff between two UI `ResumeData` states
+ * (primarily used for live uncommitted working-tree previews in `CommitModal`).
+ */
 export function computeSemanticDiff(
   oldResume: ResumeData,
   newResume: ResumeData,
-  oldBranchName = 'Source',
-  newBranchName = 'Target'
+  oldBranchName = 'HEAD',
+  newBranchName = 'Working Draft'
 ): SemanticDiffResult {
   const level1: DiffLevel1Section[] = [];
   const level2: DiffLevel2Entity[] = [];
@@ -22,7 +26,55 @@ export function computeSemanticDiff(
   let totalDeletions = 0;
   let totalModifications = 0;
 
-  // 1. Profile / Summary Check
+  // 1. Candidate Profile fields
+  const profileFields: { label: string; oldVal: string; newVal: string }[] = [
+    { label: 'Full Name', oldVal: oldResume.profile.fullName || '', newVal: newResume.profile.fullName || '' },
+    { label: 'Headline / Title', oldVal: oldResume.profile.title || '', newVal: newResume.profile.title || '' },
+    { label: 'Email', oldVal: oldResume.profile.email || '', newVal: newResume.profile.email || '' },
+    { label: 'Phone', oldVal: oldResume.profile.phone || '', newVal: newResume.profile.phone || '' },
+    { label: 'Location', oldVal: oldResume.profile.location || '', newVal: newResume.profile.location || '' },
+    { label: 'Website', oldVal: oldResume.profile.website || '', newVal: newResume.profile.website || '' },
+    { label: 'GitHub', oldVal: oldResume.profile.github || '', newVal: newResume.profile.github || '' },
+    { label: 'LinkedIn', oldVal: oldResume.profile.linkedin || '', newVal: newResume.profile.linkedin || '' },
+  ];
+  const changedProfile = profileFields.filter((f) => f.oldVal !== f.newVal);
+  if (changedProfile.length > 0) {
+    totalModifications += changedProfile.length;
+    level1.push({
+      sectionKey: 'personalInfo',
+      sectionName: 'Candidate Profile',
+      status: 'modified',
+      changeCount: changedProfile.length,
+      summary: `Updated ${changedProfile.map((c) => c.label).join(', ')}`,
+    });
+    level2.push({
+      sectionKey: 'personalInfo',
+      entityId: 'personal-info',
+      title: newResume.profile.fullName,
+      status: 'modified',
+      description: `Updated ${changedProfile.length} profile field(s)`,
+    });
+    for (const c of changedProfile) {
+      level3.push({
+        sectionKey: 'personalInfo',
+        entityTitle: 'Candidate Profile',
+        attributeName: c.label,
+        oldValue: c.oldVal || '(Empty)',
+        newValue: c.newVal || '(Empty)',
+        type: 'text',
+      });
+    }
+  } else {
+    level1.push({
+      sectionKey: 'personalInfo',
+      sectionName: 'Candidate Profile',
+      status: 'unchanged',
+      changeCount: 0,
+      summary: 'No changes',
+    });
+  }
+
+  // 2. Executive Summary
   const oldSum = oldResume.summary?.text || '';
   const newSum = newResume.summary?.text || '';
   if (oldSum !== newSum) {
@@ -32,37 +84,29 @@ export function computeSemanticDiff(
       sectionName: 'Executive Summary',
       status: 'modified',
       changeCount: 1,
-      summary: 'Summary narrative and role orientation revised'
+      summary: 'Summary narrative updated',
     });
     level2.push({
       sectionKey: 'summary',
-      entityId: 'summary-entity',
+      entityId: 'summary',
       title: 'Executive Summary Statement',
       status: 'modified',
-      description: 'Narrative reframed with updated role focus'
+      description: 'Narrative revised',
     });
     level3.push({
       sectionKey: 'summary',
       entityTitle: 'Executive Summary',
-      attributeName: 'Narrative Text',
-      oldValue: oldSum,
-      newValue: newSum,
-      type: 'text'
+      attributeName: 'Summary Text',
+      oldValue: oldSum || '(Empty)',
+      newValue: newSum || '(Empty)',
+      type: 'text',
     });
-
-    // Semantic interpretation for Summary
-    const oldKeywords: string[] = (oldSum.toLowerCase().match(/\b(distributed|systems|backend|kafka|raft|ml|machine learning|vector|transformers|go|python|api)\b/g) || []) as string[];
-    const newKeywords: string[] = (newSum.toLowerCase().match(/\b(distributed|systems|backend|kafka|raft|ml|machine learning|vector|transformers|go|python|api)\b/g) || []) as string[];
-    const addedKeywords = newKeywords.filter((k: string) => !oldKeywords.includes(k));
-    
     level4.push({
       sectionKey: 'summary',
-      interpretation: addedKeywords.length > 0
-        ? `Re-oriented career positioning with enhanced emphasis on ${[...new Set(addedKeywords)].slice(0, 4).join(', ')}`
-        : 'Sharpened concise impact statement and professional focus',
+      interpretation: 'Re-oriented top-level summary narrative',
       confidence: 'High',
-      impact: 'Strong first-impression alignment for targeted roles',
-      reasoning: 'Executive summary is the primary narrative anchor for human screeners and semantic parsers.'
+      impact: 'Updates primary framing for technical screeners',
+      reasoning: 'Executive summary anchors first-pass recruiter evaluation.',
     });
   } else {
     level1.push({
@@ -70,305 +114,276 @@ export function computeSemanticDiff(
       sectionName: 'Executive Summary',
       status: 'unchanged',
       changeCount: 0,
-      summary: 'No changes detected'
+      summary: 'No changes',
     });
   }
 
-  // 2. Experience Check (Entity ID based)
-  const oldExpMap = new Map(oldResume.experience.map(e => [e.id, e]));
-  const newExpMap = new Map(newResume.experience.map(e => [e.id, e]));
-  let expChanges = 0;
+  const diffCollection = <T extends { id: string }>(
+    sectionKey: string,
+    sectionName: string,
+    oldItems: T[],
+    newItems: T[],
+    getTitle: (item: T) => string,
+    compareFields: (oldItem: T, newItem: T) => { attr: string; oldVal: string; newVal: string; type?: DiffLevel3Attribute['type'] }[]
+  ) => {
+    const oldMap = new Map(oldItems.map((i) => [i.id, i]));
+    const newMap = new Map(newItems.map((i) => [i.id, i]));
+    let changes = 0;
 
-  // Check deleted experiences
-  for (const [id, oldExp] of oldExpMap.entries()) {
-    if (!newExpMap.has(id)) {
-      expChanges++;
-      totalDeletions++;
-      level2.push({
-        sectionKey: 'experience',
-        entityId: id,
-        title: `${oldExp.role} @ ${oldExp.company}`,
-        status: 'removed',
-        description: `Removed role from experience section`
-      });
-      level3.push({
-        sectionKey: 'experience',
-        entityTitle: `${oldExp.role} @ ${oldExp.company}`,
-        attributeName: 'Entire Role',
-        oldValue: `${oldExp.role} at ${oldExp.company} (${oldExp.startDate} - ${oldExp.endDate})`,
-        newValue: '(Removed)',
-        type: 'text'
-      });
-    }
-  }
-
-  // Check added or modified experiences
-  for (const [id, newExp] of newExpMap.entries()) {
-    const oldExp = oldExpMap.get(id);
-    if (!oldExp) {
-      expChanges++;
-      totalAdditions++;
-      level2.push({
-        sectionKey: 'experience',
-        entityId: id,
-        title: `${newExp.role} @ ${newExp.company}`,
-        status: 'added',
-        description: `Added new professional experience entry`
-      });
-      level3.push({
-        sectionKey: 'experience',
-        entityTitle: `${newExp.role} @ ${newExp.company}`,
-        attributeName: 'Entire Role',
-        oldValue: '(Not present)',
-        newValue: `${newExp.role} at ${newExp.company} (${newExp.bullets.length} bullet points)`,
-        type: 'text'
-      });
-    } else {
-      // Check modifications inside entity
-      const bulletChanges: string[] = [];
-      const addedBullets = newExp.bullets.filter(b => !oldExp.bullets.includes(b));
-      const removedBullets = oldExp.bullets.filter(b => !newExp.bullets.includes(b));
-      
-      if (addedBullets.length > 0 || removedBullets.length > 0 || oldExp.role !== newExp.role) {
-        expChanges++;
-        totalModifications++;
+    for (const oldItem of oldItems) {
+      if (!newMap.has(oldItem.id)) {
+        changes++;
+        totalDeletions++;
+        const title = getTitle(oldItem);
         level2.push({
-          sectionKey: 'experience',
-          entityId: id,
-          title: `${newExp.role} @ ${newExp.company}`,
-          status: 'modified',
-          description: `Updated responsibilities, accomplishments, or tech stack`
+          sectionKey,
+          entityId: oldItem.id,
+          title,
+          status: 'removed',
+          description: `Removed from ${sectionName}`,
         });
-
-        if (oldExp.role !== newExp.role) {
-          level3.push({
-            sectionKey: 'experience',
-            entityTitle: `${newExp.company}`,
-            attributeName: 'Job Title',
-            oldValue: oldExp.role,
-            newValue: newExp.role,
-            type: 'text'
-          });
-        }
-
-        addedBullets.forEach(b => {
-          level3.push({
-            sectionKey: 'experience',
-            entityTitle: `${newExp.role} @ ${newExp.company}`,
-            attributeName: 'Accomplishment Bullet (+)',
-            oldValue: '(None)',
-            newValue: b,
-            type: 'list_item_add'
-          });
+        level3.push({
+          sectionKey,
+          entityTitle: title,
+          attributeName: 'Removed Item',
+          oldValue: title,
+          newValue: '(Removed)',
+          type: 'text',
         });
+      }
+    }
 
-        removedBullets.forEach(b => {
-          level3.push({
-            sectionKey: 'experience',
-            entityTitle: `${newExp.role} @ ${newExp.company}`,
-            attributeName: 'Accomplishment Bullet (-)',
-            oldValue: b,
-            newValue: '(Removed)',
-            type: 'list_item_remove'
-          });
+    for (const newItem of newItems) {
+      const oldItem = oldMap.get(newItem.id);
+      const title = getTitle(newItem);
+      if (!oldItem) {
+        changes++;
+        totalAdditions++;
+        level2.push({
+          sectionKey,
+          entityId: newItem.id,
+          title,
+          status: 'added',
+          description: `Added to ${sectionName}`,
         });
-
-        // Semantic check on bullets (metric quantification check)
-        const hasNewMetrics = addedBullets.some(b => /\b(\d+[%kKmM]?|\$\d+|\d+ms|\d+x)\b/.test(b));
-        if (hasNewMetrics) {
-          level4.push({
-            sectionKey: 'experience',
-            interpretation: `Enhanced ${newExp.company} accomplishments with quantitative performance metrics & impact data`,
-            confidence: 'High',
-            impact: 'Significantly strengthens evidence of execution capability in technical screens',
-            reasoning: 'Recruiters and hiring managers rank quantified metric bullets 3.2x higher than descriptive tasks.'
+        level3.push({
+          sectionKey,
+          entityTitle: title,
+          attributeName: 'Added Item',
+          oldValue: '(None)',
+          newValue: title,
+          type: 'text',
+        });
+      } else {
+        const deltas = compareFields(oldItem, newItem);
+        if (deltas.length > 0) {
+          changes++;
+          totalModifications++;
+          level2.push({
+            sectionKey,
+            entityId: newItem.id,
+            title,
+            status: 'modified',
+            description: `Modified ${deltas.length} field(s)`,
           });
+          for (const d of deltas) {
+            level3.push({
+              sectionKey,
+              entityTitle: title,
+              attributeName: d.attr,
+              oldValue: d.oldVal || '(Empty)',
+              newValue: d.newVal || '(Empty)',
+              type: d.type ?? 'text',
+            });
+          }
         }
       }
     }
-  }
-
-  level1.push({
-    sectionKey: 'experience',
-    sectionName: 'Work Experience',
-    status: expChanges > 0 ? 'modified' : 'unchanged',
-    changeCount: expChanges,
-    summary: expChanges > 0 ? `${expChanges} experience modification(s) detected` : 'No changes'
-  });
-
-  // 3. Projects Check
-  const oldProjMap = new Map(oldResume.projects.map(p => [p.id, p]));
-  const newProjMap = new Map(newResume.projects.map(p => [p.id, p]));
-  let projChanges = 0;
-
-  for (const [id, oldProj] of oldProjMap.entries()) {
-    if (!newProjMap.has(id)) {
-      projChanges++;
-      totalDeletions++;
-      level2.push({
-        sectionKey: 'projects',
-        entityId: id,
-        title: oldProj.name,
-        status: 'removed',
-        description: `Removed project from resume variant`
-      });
-    }
-  }
-
-  for (const [id, newProj] of newProjMap.entries()) {
-    const oldProj = oldProjMap.get(id);
-    if (!oldProj) {
-      projChanges++;
-      totalAdditions++;
-      level2.push({
-        sectionKey: 'projects',
-        entityId: id,
-        title: newProj.name,
-        status: 'added',
-        description: `Added featured project: ${newProj.tagline}`
-      });
-      level3.push({
-        sectionKey: 'projects',
-        entityTitle: newProj.name,
-        attributeName: 'New Project',
-        oldValue: '(None)',
-        newValue: `${newProj.name} (${newProj.techStack.join(', ')})`,
-        type: 'text'
-      });
-    } else {
-      const isModified =
-        oldProj.name !== newProj.name ||
-        oldProj.tagline !== newProj.tagline ||
-        JSON.stringify(oldProj.bullets) !== JSON.stringify(newProj.bullets) ||
-        JSON.stringify(oldProj.techStack) !== JSON.stringify(newProj.techStack);
-
-      if (isModified) {
-        projChanges++;
-        totalModifications++;
-        level2.push({
-          sectionKey: 'projects',
-          entityId: id,
-          title: newProj.name,
-          status: 'modified',
-          description: `Updated project description, architecture details, or tech stack`
-        });
-
-        if (oldProj.tagline !== newProj.tagline) {
-          level3.push({
-            sectionKey: 'projects',
-            entityTitle: newProj.name,
-            attributeName: 'Tagline & Architecture',
-            oldValue: oldProj.tagline,
-            newValue: newProj.tagline,
-            type: 'text'
-          });
-        }
-      }
-    }
-  }
-
-  // Check Project Ordering changes (semantic prioritization)
-  if (oldResume.projects.length > 0 && newResume.projects.length > 0) {
-    const oldFirst = oldResume.projects[0]?.name;
-    const newFirst = newResume.projects[0]?.name;
-    if (oldFirst && newFirst && oldFirst !== newFirst) {
-      level4.push({
-        sectionKey: 'projects',
-        interpretation: `Reprioritized primary showcase project from "${oldFirst}" to "${newFirst}"`,
-        confidence: 'High',
-        impact: `Directly targets recruiter attention towards ${newFirst.split('—')[0].trim()}`,
-        reasoning: 'The top project in the Projects section establishes immediate technical archetype and domain authority.'
-      });
-    }
-  }
-
-  level1.push({
-    sectionKey: 'projects',
-    sectionName: 'Technical Projects',
-    status: projChanges > 0 ? 'modified' : 'unchanged',
-    changeCount: projChanges,
-    summary: projChanges > 0 ? `${projChanges} project modification(s)` : 'No changes'
-  });
-
-  // 4. Skills Section Check
-  const oldSkills = oldResume.skillCategories.flatMap(c => c.skills.map(s => s.name));
-  const newSkills = newResume.skillCategories.flatMap(c => c.skills.map(s => s.name));
-  const addedSkillNames = newSkills.filter(s => !oldSkills.includes(s));
-  const removedSkillNames = oldSkills.filter(s => !newSkills.includes(s));
-
-  if (addedSkillNames.length > 0 || removedSkillNames.length > 0) {
-    const skillChanges = addedSkillNames.length + removedSkillNames.length;
-    totalAdditions += addedSkillNames.length;
-    totalDeletions += removedSkillNames.length;
 
     level1.push({
-      sectionKey: 'skills',
-      sectionName: 'Technical Skills Matrix',
+      sectionKey,
+      sectionName,
+      status: changes > 0 ? 'modified' : 'unchanged',
+      changeCount: changes,
+      summary: changes > 0 ? `${changes} change(s)` : 'No changes',
+    });
+  };
+
+  // 3. Experience
+  diffCollection(
+    'experience',
+    'Work Experience',
+    oldResume.experience,
+    newResume.experience,
+    (e) => `${e.role || 'Role'} @ ${e.company || 'Company'}`,
+    (o, n) => {
+      const diffs: { attr: string; oldVal: string; newVal: string; type?: DiffLevel3Attribute['type'] }[] = [];
+      if (o.company !== n.company) diffs.push({ attr: 'Company', oldVal: o.company, newVal: n.company });
+      if (o.role !== n.role) diffs.push({ attr: 'Position', oldVal: o.role, newVal: n.role });
+      if (o.location !== n.location) diffs.push({ attr: 'Location', oldVal: o.location, newVal: n.location });
+      if (o.startDate !== n.startDate || o.endDate !== n.endDate || o.current !== n.current) {
+        diffs.push({
+          attr: 'Dates',
+          oldVal: `${o.startDate} - ${o.current ? 'Present' : o.endDate}`,
+          newVal: `${n.startDate} - ${n.current ? 'Present' : n.endDate}`,
+        });
+      }
+      for (const b of n.bullets) {
+        if (!o.bullets.includes(b)) {
+          diffs.push({ attr: 'Highlight (+)', oldVal: '(None)', newVal: b, type: 'list_item_add' });
+        }
+      }
+      for (const b of o.bullets) {
+        if (!n.bullets.includes(b)) {
+          diffs.push({ attr: 'Highlight (-)', oldVal: b, newVal: '(Removed)', type: 'list_item_remove' });
+        }
+      }
+      if (JSON.stringify(o.techStack) !== JSON.stringify(n.techStack)) {
+        diffs.push({
+          attr: 'Tech Stack',
+          oldVal: o.techStack.join(', '),
+          newVal: n.techStack.join(', '),
+          type: 'tech_stack',
+        });
+      }
+      return diffs;
+    }
+  );
+
+  // 4. Projects
+  diffCollection(
+    'projects',
+    'Technical Projects',
+    oldResume.projects,
+    newResume.projects,
+    (p) => p.name || 'Project',
+    (o, n) => {
+      const diffs: { attr: string; oldVal: string; newVal: string; type?: DiffLevel3Attribute['type'] }[] = [];
+      if (o.name !== n.name) diffs.push({ attr: 'Name', oldVal: o.name, newVal: n.name });
+      if (o.tagline !== n.tagline) diffs.push({ attr: 'Tagline', oldVal: o.tagline, newVal: n.tagline });
+      if (JSON.stringify(o.bullets) !== JSON.stringify(n.bullets)) {
+        diffs.push({ attr: 'Highlights', oldVal: o.bullets.join(' | '), newVal: n.bullets.join(' | ') });
+      }
+      if (JSON.stringify(o.techStack) !== JSON.stringify(n.techStack)) {
+        diffs.push({ attr: 'Tech Stack', oldVal: o.techStack.join(', '), newVal: n.techStack.join(', '), type: 'tech_stack' });
+      }
+      return diffs;
+    }
+  );
+
+  // 5. Skills Categories
+  diffCollection(
+    'skills',
+    'Technical Skills',
+    oldResume.skillCategories,
+    newResume.skillCategories,
+    (c) => c.categoryName || 'Skills Category',
+    (o, n) => {
+      const diffs: { attr: string; oldVal: string; newVal: string; type?: DiffLevel3Attribute['type'] }[] = [];
+      if (o.categoryName !== n.categoryName) {
+        diffs.push({ attr: 'Category Name', oldVal: o.categoryName, newVal: n.categoryName });
+      }
+      const oldList = o.skills.map((s) => s.name);
+      const newList = n.skills.map((s) => s.name);
+      if (JSON.stringify(oldList) !== JSON.stringify(newList)) {
+        diffs.push({ attr: 'Skills', oldVal: oldList.join(', '), newVal: newList.join(', '), type: 'tech_stack' });
+      }
+      return diffs;
+    }
+  );
+
+  // 6. Education, Certifications, Achievements, Publications
+  diffCollection(
+    'education',
+    'Education',
+    oldResume.education,
+    newResume.education,
+    (ed) => ed.institution || 'Education',
+    (o, n) => {
+      const diffs: { attr: string; oldVal: string; newVal: string }[] = [];
+      if (o.institution !== n.institution) diffs.push({ attr: 'Institution', oldVal: o.institution, newVal: n.institution });
+      if (o.degree !== n.degree) diffs.push({ attr: 'Degree', oldVal: o.degree, newVal: n.degree });
+      if (o.fieldOfStudy !== n.fieldOfStudy) diffs.push({ attr: 'Field', oldVal: o.fieldOfStudy, newVal: n.fieldOfStudy });
+      if ((o.gpa ?? '') !== (n.gpa ?? '')) diffs.push({ attr: 'GPA', oldVal: o.gpa ?? '', newVal: n.gpa ?? '' });
+      return diffs;
+    }
+  );
+
+  diffCollection(
+    'certifications',
+    'Certifications',
+    oldResume.certifications,
+    newResume.certifications,
+    (c) => c.name || 'Certification',
+    (o, n) => {
+      const diffs: { attr: string; oldVal: string; newVal: string }[] = [];
+      if (o.name !== n.name) diffs.push({ attr: 'Name', oldVal: o.name, newVal: n.name });
+      if (o.issuer !== n.issuer) diffs.push({ attr: 'Issuer', oldVal: o.issuer, newVal: n.issuer });
+      if (o.issueDate !== n.issueDate) diffs.push({ attr: 'Date', oldVal: o.issueDate, newVal: n.issueDate });
+      return diffs;
+    }
+  );
+
+  diffCollection(
+    'achievements',
+    'Achievements',
+    oldResume.achievements,
+    newResume.achievements,
+    (a) => a.title || 'Achievement',
+    (o, n) => {
+      const diffs: { attr: string; oldVal: string; newVal: string }[] = [];
+      if (o.title !== n.title) diffs.push({ attr: 'Title', oldVal: o.title, newVal: n.title });
+      if (o.description !== n.description) diffs.push({ attr: 'Description', oldVal: o.description, newVal: n.description });
+      return diffs;
+    }
+  );
+
+  diffCollection(
+    'publications',
+    'Publications',
+    oldResume.publications,
+    newResume.publications,
+    (p) => p.title || 'Publication',
+    (o, n) => {
+      const diffs: { attr: string; oldVal: string; newVal: string }[] = [];
+      if (o.title !== n.title) diffs.push({ attr: 'Title', oldVal: o.title, newVal: n.title });
+      if (o.publisher !== n.publisher) diffs.push({ attr: 'Publisher', oldVal: o.publisher, newVal: n.publisher });
+      if (o.date !== n.date) diffs.push({ attr: 'Date', oldVal: o.date, newVal: n.date });
+      return diffs;
+    }
+  );
+
+  // 7. Layout / Section Ordering & Visibility
+  if (
+    JSON.stringify(oldResume.sectionOrder) !== JSON.stringify(newResume.sectionOrder) ||
+    JSON.stringify(oldResume.visibleSections) !== JSON.stringify(newResume.visibleSections)
+  ) {
+    totalModifications++;
+    level1.push({
+      sectionKey: 'layout',
+      sectionName: 'Section Layout',
       status: 'modified',
-      changeCount: skillChanges,
-      summary: `+${addedSkillNames.length} skill(s) added, -${removedSkillNames.length} skill(s) removed`
+      changeCount: 1,
+      summary: 'Updated section order or visibility',
     });
-
-    if (addedSkillNames.length > 0) {
-      level2.push({
-        sectionKey: 'skills',
-        entityId: 'skills-added',
-        title: 'Added Technical Skills',
-        status: 'added',
-        description: addedSkillNames.join(', ')
-      });
-      level3.push({
-        sectionKey: 'skills',
-        entityTitle: 'Skills Matrix',
-        attributeName: 'Added Skills',
-        oldValue: '(None)',
-        newValue: addedSkillNames.join(', '),
-        type: 'tech_stack'
-      });
-    }
-
-    if (removedSkillNames.length > 0) {
-      level2.push({
-        sectionKey: 'skills',
-        entityId: 'skills-removed',
-        title: 'Trimmed Technical Skills',
-        status: 'removed',
-        description: removedSkillNames.join(', ')
-      });
-      level3.push({
-        sectionKey: 'skills',
-        entityTitle: 'Skills Matrix',
-        attributeName: 'Removed Skills',
-        oldValue: removedSkillNames.join(', '),
-        newValue: '(Removed)',
-        type: 'tech_stack'
-      });
-    }
-
-    level4.push({
-      sectionKey: 'skills',
-      interpretation: `Expanded keyword footprint for ${addedSkillNames.slice(0, 5).join(', ')} while streamlining irrelevant tags`,
-      confidence: 'High',
-      impact: 'Increases ATS parser keyword density and semantic match thresholds',
-      reasoning: 'Skills matrix feeds automated ATS extraction tokens.'
-    });
-  } else {
-    level1.push({
-      sectionKey: 'skills',
-      sectionName: 'Technical Skills Matrix',
-      status: 'unchanged',
-      changeCount: 0,
-      summary: 'Skills match identically'
+    level2.push({
+      sectionKey: 'layout',
+      entityId: 'layout-config',
+      title: 'Section Order & Visibility',
+      status: 'modified',
+      description: 'Modified layout arrangement',
     });
   }
 
-  // Calculate semantic shift score (0-100)
-  const shiftRaw = (totalAdditions * 6) + (totalDeletions * 5) + (totalModifications * 12) + (level4.length * 15);
-  const semanticShiftScore = Math.min(100, Math.max(0, shiftRaw));
+  const rawShift = totalAdditions * 7 + totalDeletions * 5 + totalModifications * 10 + level4.length * 12;
+  const semanticShiftScore =
+    totalAdditions === 0 && totalDeletions === 0 && totalModifications === 0
+      ? 0
+      : Math.min(100, Math.max(5, rawShift));
 
   return {
-    fromVersionId: oldResume.versionId || 'v-source',
-    toVersionId: newResume.versionId || 'v-target',
+    fromVersionId: oldResume.versionId || 'head',
+    toVersionId: newResume.versionId || 'draft',
     fromBranchName: oldBranchName,
     toBranchName: newBranchName,
     level1_sections: level1,
@@ -379,7 +394,7 @@ export function computeSemanticDiff(
       totalAdditions,
       totalDeletions,
       totalModifications,
-      semanticShiftScore
-    }
+      semanticShiftScore,
+    },
   };
 }

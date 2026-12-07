@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import confetti from 'canvas-confetti';
-import { AlertCircle, CheckCircle2, Clock, Loader2, RotateCcw, Save } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, GitCommit, Loader2, RotateCcw, Save } from 'lucide-react';
 import { Header } from './components/Header';
 import { ResumeEditor } from './components/ResumeEditor';
 import { ResumePreview } from './components/ResumePreview';
+import { CommitModal } from './components/CommitModal';
+import { BranchManagerModal } from './components/BranchManagerModal';
+import { VersionTreeModal } from './components/VersionTreeModal';
+import { SemanticDiffViewer } from './components/SemanticDiffViewer';
 import { JdOptimizerModal } from './components/JdOptimizerModal';
 import { ResearchInsightsModal } from './components/ResearchInsightsModal';
 import { OnboardingModal } from './components/OnboardingModal';
@@ -15,18 +19,52 @@ import { AuthModal } from './components/AuthModal';
 import { useAuth } from './context/AuthContext';
 import { resumeApi } from './services/resumeApi';
 import { ApiError } from './services/apiClient';
-import { fromApiResumeGraph, toApiCreateResumeInput } from './utils/resumeAdapter';
+import {
+  fromApiHistoryToVersions,
+  fromApiResumeGraph,
+  fromApiSnapshotToUiResumeData,
+  fromApiStructuralDiff,
+  toApiCreateResumeInput,
+  toApiUpdateResumeInput,
+} from './utils/resumeAdapter';
 import {
   clearUnsavedDraft,
   loadUnsavedDraft,
   saveUnsavedDraft,
 } from './utils/draftStorage';
 import type { MilestoneId } from './config/milestone';
-import type { ApiResumeSummary, ApiResumeWithGraph } from './types/api';
-import type { ResumeBranch, ResumeData, ResumeVersion } from './types/resume';
+import type {
+  ApiResumeData,
+  ApiResumeHistoryGraph,
+  ApiResumeSummary,
+  ApiResumeWithGraph,
+} from './types/api';
+import type { ResumeBranch, ResumeData, ResumeVersion, SemanticDiffResult } from './types/resume';
 
 function getDraftBranchId(graph: ApiResumeWithGraph): string {
-  return graph.resume.defaultBranchId || graph.activeBranch.id;
+  return graph.activeBranch.id || graph.resume.defaultBranchId || '';
+}
+
+function buildActiveBranchPrefKey(userId: string, resumeId: string): string {
+  return `resumeflow.v2.activeBranch:${userId}:${resumeId}`;
+}
+
+function readPreferredBranchId(userId: string, resumeId: string): string | undefined {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return undefined;
+    return window.localStorage.getItem(buildActiveBranchPrefKey(userId, resumeId)) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function savePreferredBranchId(userId: string, resumeId: string, branchId: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(buildActiveBranchPrefKey(userId, resumeId), branchId);
+  } catch {
+    // Ignore quota errors on non-critical UI preference
+  }
 }
 
 export default function App() {
@@ -42,11 +80,14 @@ export default function App() {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
 
-  // PostgreSQL-backed Resume State (source of truth)
+  // PostgreSQL-backed Resume & Version Control State (source of truth)
   const [resumeList, setResumeList] = useState<ApiResumeSummary[]>([]);
   const [activeGraph, setActiveGraph] = useState<ApiResumeWithGraph | null>(null);
+  const [historyGraph, setHistoryGraph] = useState<ApiResumeHistoryGraph | null>(null);
+  const [loadedCommitSnapshots, setLoadedCommitSnapshots] = useState<Record<string, ResumeData>>({});
   const [branches, setBranches] = useState<ResumeBranch[]>([]);
   const [versions, setVersions] = useState<ResumeVersion[]>([]);
+  const [savedSnapshot, setSavedSnapshot] = useState<ApiResumeData | null>(null);
   const [savedResumeData, setSavedResumeData] = useState<ResumeData | null>(null);
   const [draftResume, setDraftResume] = useState<ResumeData | null>(null);
 
@@ -55,7 +96,7 @@ export default function App() {
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [workspaceStatusMsg, setWorkspaceStatusMsg] = useState<string | null>(null);
 
-  // Modals & UI Preferences
+  // Version Control & UI Modals
   const [milestone, setMilestone] = useState<MilestoneId>('showcase-1');
   const [isMilestoneModalOpen, setIsMilestoneModalOpen] = useState(false);
   const [isJdModalOpen, setIsJdModalOpen] = useState(false);
@@ -64,23 +105,105 @@ export default function App() {
   const [isSaveAsNewModalOpen, setIsSaveAsNewModalOpen] = useState(false);
   const [newResumeTitle, setNewResumeTitle] = useState('');
 
+  const [isCommitModalOpen, setIsCommitModalOpen] = useState(false);
+  const [commitModalError, setCommitModalError] = useState<string | null>(null);
+  const [staleHeadInfo, setStaleHeadInfo] = useState<{
+    expectedHeadCommitId?: string;
+    actualHeadCommitId?: string;
+  } | null>(null);
+
+  const [isBranchModalOpen, setIsBranchModalOpen] = useState(false);
+  const [branchModalError, setBranchModalError] = useState<string | null>(null);
+  const [forkSourceCommitId, setForkSourceCommitId] = useState<string | undefined>(undefined);
+
+  const [isVersionTreeOpen, setIsVersionTreeOpen] = useState(false);
+  const [diffFromCommitId, setDiffFromCommitId] = useState<string | null>(null);
+  const [diffToCommitId, setDiffToCommitId] = useState<string | null>(null);
+
   const applyGraphToWorkspace = useCallback(
-    (graph: ApiResumeWithGraph, currentUserId: string) => {
+    (
+      graph: ApiResumeWithGraph,
+      currentUserId: string,
+      options: {
+        history?: ApiResumeHistoryGraph | null;
+        preserveDraft?: ResumeData | null;
+        keepView?: boolean;
+      } = {}
+    ) => {
       const mapped = fromApiResumeGraph(graph);
       const branchIdForDraft = getDraftBranchId(graph);
-      const cachedDraft = loadUnsavedDraft(currentUserId, graph.resume.id, branchIdForDraft);
+      savePreferredBranchId(currentUserId, graph.resume.id, branchIdForDraft);
+
+      const cachedDraft =
+        options.preserveDraft ??
+        loadUnsavedDraft(currentUserId, graph.resume.id, branchIdForDraft)?.resumeData ??
+        null;
+
+      setLoadedCommitSnapshots((prev) => {
+        const nextSnapshots = {
+          ...prev,
+          [graph.headCommit.id]: mapped.resumeData,
+        };
+        if (options.history) {
+          setHistoryGraph(options.history);
+          setVersions(
+            fromApiHistoryToVersions(
+              options.history,
+              graph.headCommit.snapshot.personalInfo.fullName,
+              mapped.resumeData,
+              nextSnapshots
+            )
+          );
+        } else {
+          setHistoryGraph(null);
+          setVersions(mapped.versions);
+        }
+        return nextSnapshots;
+      });
 
       setActiveGraph(graph);
       setBranches(mapped.branches);
-      setVersions(mapped.versions);
+      setSavedSnapshot(graph.headCommit.snapshot);
       setSavedResumeData(mapped.resumeData);
       setDraftResume(
         cachedDraft
-          ? cachedDraft.resumeData
+          ? (JSON.parse(JSON.stringify(cachedDraft)) as ResumeData)
           : (JSON.parse(JSON.stringify(mapped.resumeData)) as ResumeData)
       );
       setAppMode('workspace');
-      setActiveView('editor');
+      if (!options.keepView) {
+        setActiveView('editor');
+      }
+      setDiffFromCommitId(null);
+      setDiffToCommitId(null);
+    },
+    []
+  );
+
+  const fetchResumeWithHistory = useCallback(
+    async (resumeId: string, currentUserId: string, branchId?: string, signal?: AbortSignal) => {
+      const preferredBranchId = branchId ?? readPreferredBranchId(currentUserId, resumeId);
+      let graph: ApiResumeWithGraph;
+      try {
+        graph = await resumeApi.getResume(resumeId, {
+          branchId: preferredBranchId,
+          signal,
+        });
+      } catch (err) {
+        if (
+          preferredBranchId &&
+          err instanceof ApiError &&
+          err.status === 404 &&
+          err.code === 'BRANCH_NOT_FOUND'
+        ) {
+          graph = await resumeApi.getResume(resumeId, { signal });
+        } else {
+          throw err;
+        }
+      }
+
+      const history = await resumeApi.getHistory(resumeId, { signal }).catch(() => null);
+      return { graph, history };
     },
     []
   );
@@ -95,16 +218,23 @@ export default function App() {
 
         if (list.length === 0) {
           setActiveGraph(null);
+          setHistoryGraph(null);
           setBranches([]);
           setVersions([]);
+          setSavedSnapshot(null);
           setSavedResumeData(null);
           setDraftResume(null);
           setAppMode('onboarding');
           return;
         }
 
-        const firstGraph = await resumeApi.getResume(list[0].id, { signal });
-        applyGraphToWorkspace(firstGraph, currentUserId);
+        const { graph, history } = await fetchResumeWithHistory(
+          list[0].id,
+          currentUserId,
+          undefined,
+          signal
+        );
+        applyGraphToWorkspace(graph, currentUserId, { history });
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         const msg =
@@ -116,7 +246,7 @@ export default function App() {
         setIsLoadingWorkspace(false);
       }
     },
-    [applyGraphToWorkspace]
+    [applyGraphToWorkspace, fetchResumeWithHistory]
   );
 
   // Sync workspace strictly with authenticated session state
@@ -124,8 +254,11 @@ export default function App() {
     if (authStatus === 'unauthenticated') {
       setResumeList([]);
       setActiveGraph(null);
+      setHistoryGraph(null);
+      setLoadedCommitSnapshots({});
       setBranches([]);
       setVersions([]);
+      setSavedSnapshot(null);
       setSavedResumeData(null);
       setDraftResume(null);
       setWorkspaceError(null);
@@ -171,8 +304,8 @@ export default function App() {
     setWorkspaceError(null);
     setWorkspaceStatusMsg(null);
     try {
-      const graph = await resumeApi.getResume(resumeId);
-      applyGraphToWorkspace(graph, user.id);
+      const { graph, history } = await fetchResumeWithHistory(resumeId, user.id);
+      applyGraphToWorkspace(graph, user.id, { history });
     } catch (err) {
       setWorkspaceError(
         err instanceof ApiError ? err.message : 'Failed to load selected resume.'
@@ -180,6 +313,268 @@ export default function App() {
     } finally {
       setIsMutating(false);
     }
+  };
+
+  const handleSelectBranch = async (branchId: string) => {
+    if (!user || !activeGraph) return;
+    setIsMutating(true);
+    setWorkspaceError(null);
+    setWorkspaceStatusMsg(null);
+    try {
+      const { graph, history } = await fetchResumeWithHistory(
+        activeGraph.resume.id,
+        user.id,
+        branchId
+      );
+      applyGraphToWorkspace(graph, user.id, { history });
+      setWorkspaceStatusMsg(`Checked out branch "${graph.activeBranch.name}".`);
+    } catch (err) {
+      setWorkspaceError(
+        err instanceof ApiError ? err.message : 'Failed to switch branch.'
+      );
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const openCommitModal = () => {
+    setCommitModalError(null);
+    setStaleHeadInfo(null);
+    setIsCommitModalOpen(true);
+  };
+
+  const handleConfirmCommit = async (payload: {
+    message: string;
+    category: 'feat' | 'fix' | 'refactor' | 'ai-opt';
+  }) => {
+    if (!user || !activeGraph || !draftResume || !savedSnapshot) return;
+    setIsMutating(true);
+    setCommitModalError(null);
+    setStaleHeadInfo(null);
+    setWorkspaceError(null);
+    try {
+      const targetBranchId = activeGraph.activeBranch.id;
+      const expectedHeadCommitId = activeGraph.headCommit.id;
+      await resumeApi.createCommit(activeGraph.resume.id, targetBranchId, {
+        expectedHeadCommitId,
+        message: payload.message,
+        category: payload.category,
+        data: toApiUpdateResumeInput(draftResume, savedSnapshot),
+      });
+
+      clearUnsavedDraft(user.id, activeGraph.resume.id, targetBranchId);
+      const { graph, history } = await fetchResumeWithHistory(
+        activeGraph.resume.id,
+        user.id,
+        targetBranchId
+      );
+      applyGraphToWorkspace(graph, user.id, { history, keepView: true });
+      setIsCommitModalOpen(false);
+      setWorkspaceStatusMsg(
+        `Committed "${payload.message}" onto branch "${graph.activeBranch.name}".`
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && err.code === 'STALE_HEAD') {
+        const details = (err.details ?? {}) as {
+          expectedHeadCommitId?: string;
+          actualHeadCommitId?: string;
+        };
+        setStaleHeadInfo(details);
+        setCommitModalError(err.message);
+      } else {
+        setCommitModalError(
+          err instanceof ApiError ? err.message : 'Failed to create commit in PostgreSQL.'
+        );
+      }
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleRefreshStaleHead = async () => {
+    if (!user || !activeGraph || !draftResume) return;
+    setIsMutating(true);
+    setCommitModalError(null);
+    setStaleHeadInfo(null);
+    try {
+      const targetBranchId = activeGraph.activeBranch.id;
+      const { graph, history } = await fetchResumeWithHistory(
+        activeGraph.resume.id,
+        user.id,
+        targetBranchId
+      );
+      applyGraphToWorkspace(graph, user.id, {
+        history,
+        preserveDraft: draftResume,
+        keepView: true,
+      });
+      setWorkspaceStatusMsg(
+        `Refreshed "${graph.activeBranch.name}" HEAD to ${graph.headCommit.id.slice(0, 8)} while keeping your draft.`
+      );
+    } catch (err) {
+      setCommitModalError(
+        err instanceof ApiError ? err.message : 'Failed to refresh branch head.'
+      );
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleOpenBranchManager = (sourceCommitId?: string) => {
+    setBranchModalError(null);
+    setForkSourceCommitId(sourceCommitId);
+    setIsBranchModalOpen(true);
+  };
+
+  const handleCreateBranch = async (payload: {
+    name: string;
+    displayName: string;
+    color: string;
+    description: string;
+    sourceCommitId: string;
+  }) => {
+    if (!user || !activeGraph) return;
+    setIsMutating(true);
+    setBranchModalError(null);
+    setWorkspaceError(null);
+    try {
+      const createdBranch = await resumeApi.createBranch(activeGraph.resume.id, payload);
+      const { graph, history } = await fetchResumeWithHistory(
+        activeGraph.resume.id,
+        user.id,
+        createdBranch.id
+      );
+      // If user forked from current base while in stale-head recovery, carry their draft onto new branch
+      const preserveDraft =
+        staleHeadInfo && draftResume ? draftResume : undefined;
+      applyGraphToWorkspace(graph, user.id, { history, preserveDraft });
+      setStaleHeadInfo(null);
+      setIsCommitModalOpen(false);
+      setIsBranchModalOpen(false);
+      setWorkspaceStatusMsg(
+        `Created and checked out branch "${createdBranch.name}" from ${payload.sourceCommitId.slice(0, 8)}.`
+      );
+    } catch (err) {
+      setBranchModalError(
+        err instanceof ApiError ? err.message : 'Failed to create branch in PostgreSQL.'
+      );
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleEnsureCommitLoaded = useCallback(
+    async (commitId: string): Promise<ResumeData | null> => {
+      if (!activeGraph) return null;
+      if (loadedCommitSnapshots[commitId]) {
+        return loadedCommitSnapshots[commitId];
+      }
+      const commit = await resumeApi.getCommit(activeGraph.resume.id, commitId);
+      const uiData = fromApiSnapshotToUiResumeData(commit.snapshot, {
+        resumeId: activeGraph.resume.id,
+        branchId: commit.branchId ?? activeGraph.activeBranch.id,
+        versionId: commit.id,
+      });
+      setLoadedCommitSnapshots((prev) => {
+        const next = { ...prev, [commitId]: uiData };
+        if (historyGraph) {
+          setVersions(
+            fromApiHistoryToVersions(
+              historyGraph,
+              commit.snapshot.personalInfo.fullName,
+              uiData,
+              next
+            )
+          );
+        }
+        return next;
+      });
+      return uiData;
+    },
+    [activeGraph, historyGraph, loadedCommitSnapshots]
+  );
+
+  const handleCheckoutCommitToDraft = async (commitId: string) => {
+    if (!user || !activeGraph) return;
+    setIsMutating(true);
+    setWorkspaceError(null);
+    try {
+      const snapshotUi = await handleEnsureCommitLoaded(commitId);
+      if (snapshotUi) {
+        setDraftResume(JSON.parse(JSON.stringify(snapshotUi)) as ResumeData);
+        setActiveView('editor');
+        setWorkspaceStatusMsg(
+          `Loaded commit ${commitId.slice(0, 8)} into working draft on "${activeGraph.activeBranch.name}". Commit to persist or Discard to revert.`
+        );
+      }
+    } catch (err) {
+      setWorkspaceError(
+        err instanceof ApiError ? err.message : 'Failed to load commit snapshot.'
+      );
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleRestoreCommit = async (commitId: string) => {
+    if (!user || !activeGraph) return;
+    setIsMutating(true);
+    setWorkspaceError(null);
+    try {
+      const targetBranchId = activeGraph.activeBranch.id;
+      await resumeApi.restoreCommit(activeGraph.resume.id, targetBranchId, commitId, {
+        expectedHeadCommitId: activeGraph.headCommit.id,
+        message: `Restore snapshot ${commitId.slice(0, 8)}`,
+      });
+      clearUnsavedDraft(user.id, activeGraph.resume.id, targetBranchId);
+      const { graph, history } = await fetchResumeWithHistory(
+        activeGraph.resume.id,
+        user.id,
+        targetBranchId
+      );
+      applyGraphToWorkspace(graph, user.id, { history, keepView: true });
+      setWorkspaceStatusMsg(
+        `Restored commit ${commitId.slice(0, 8)} as new commit on "${graph.activeBranch.name}".`
+      );
+    } catch (err) {
+      setWorkspaceError(
+        err instanceof ApiError ? err.message : 'Failed to restore commit snapshot.'
+      );
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleLoadServerDiff = useCallback(
+    async (fromCommitId: string, toCommitId: string): Promise<SemanticDiffResult> => {
+      if (!activeGraph) {
+        throw new Error('No active resume selected.');
+      }
+      const apiDiff = await resumeApi.diffCommits(activeGraph.resume.id, fromCommitId, toCommitId);
+      return fromApiStructuralDiff(apiDiff);
+    },
+    [activeGraph]
+  );
+
+  const handleOpenVersionTree = async () => {
+    if (!activeGraph) return;
+    try {
+      const freshHistory = await resumeApi.getHistory(activeGraph.resume.id);
+      setHistoryGraph(freshHistory);
+      if (savedResumeData) {
+        setVersions(
+          fromApiHistoryToVersions(
+            freshHistory,
+            savedResumeData.profile.fullName,
+            savedResumeData,
+            loadedCommitSnapshots
+          )
+        );
+      }
+    } catch {
+      // Keep existing versions list if transient failure occurs
+    }
+    setIsVersionTreeOpen(true);
   };
 
   const handleCompleteOnboardingWizard = async (
@@ -191,15 +586,18 @@ export default function App() {
       0,
       255
     );
-    const createdGraph = await resumeApi.createResume({
-      title,
-      data: toApiCreateResumeInput(userResume),
-      initialCommitMessage: `Initial commit: ${targetRoleBranch}`,
-    });
+      const createdGraph = await resumeApi.createResume({
+        title,
+        data: toApiCreateResumeInput(userResume),
+        initialCommitMessage: `Initial commit: ${targetRoleBranch}`,
+      });
 
-    const refreshedList = await resumeApi.listResumes();
-    setResumeList(refreshedList);
-    applyGraphToWorkspace(createdGraph, user.id);
+      const [refreshedList, history] = await Promise.all([
+        resumeApi.listResumes(),
+        resumeApi.getHistory(createdGraph.resume.id).catch(() => null),
+      ]);
+      setResumeList(refreshedList);
+      applyGraphToWorkspace(createdGraph, user.id, { history });
     setWorkspaceStatusMsg(`Created "${createdGraph.resume.title}" in PostgreSQL.`);
 
     try {
@@ -220,9 +618,12 @@ export default function App() {
     setWorkspaceStatusMsg(null);
     try {
       const ingestedGraph = await resumeApi.ingestResumeFile(file);
-      const refreshedList = await resumeApi.listResumes();
+      const [refreshedList, history] = await Promise.all([
+        resumeApi.listResumes(),
+        resumeApi.getHistory(ingestedGraph.resume.id).catch(() => null),
+      ]);
       setResumeList(refreshedList);
-      applyGraphToWorkspace(ingestedGraph, user.id);
+      applyGraphToWorkspace(ingestedGraph, user.id, { history });
       setWorkspaceStatusMsg(`Imported "${ingestedGraph.resume.title}" into PostgreSQL.`);
     } catch (err) {
       const msg =
@@ -261,9 +662,12 @@ export default function App() {
       });
 
       clearUnsavedDraft(user.id, activeGraph.resume.id, getDraftBranchId(activeGraph));
-      const refreshedList = await resumeApi.listResumes();
+      const [refreshedList, history] = await Promise.all([
+        resumeApi.listResumes(),
+        resumeApi.getHistory(created.resume.id).catch(() => null),
+      ]);
       setResumeList(refreshedList);
-      applyGraphToWorkspace(created, user.id);
+      applyGraphToWorkspace(created, user.id, { history });
       setIsSaveAsNewModalOpen(false);
       setWorkspaceStatusMsg(`Created independent resume "${created.resume.title}" in PostgreSQL.`);
     } catch (err) {
@@ -303,8 +707,11 @@ export default function App() {
         setDraftResume(null);
         setAppMode('onboarding');
       } else {
-        const nextGraph = await resumeApi.getResume(remaining[0].id);
-        applyGraphToWorkspace(nextGraph, user.id);
+        const { graph: nextGraph, history } = await fetchResumeWithHistory(
+          remaining[0].id,
+          user.id
+        );
+        applyGraphToWorkspace(nextGraph, user.id, { history });
       }
       setWorkspaceStatusMsg('Resume deleted.');
     } catch (err) {
@@ -427,28 +834,32 @@ export default function App() {
     );
   }
 
-  const currentBranch = branches[0] ?? {
-    id: activeGraph.activeBranch.id,
-    name: activeGraph.activeBranch.name,
-    displayName: activeGraph.activeBranch.displayName,
-    color: activeGraph.activeBranch.color,
-    description: activeGraph.activeBranch.description,
-    targetRole: activeGraph.resume.title,
-    headVersionId: activeGraph.headCommit.id,
-    createdAt: activeGraph.activeBranch.createdAt,
-  };
+  const currentBranch =
+    branches.find((b) => b.id === activeGraph.activeBranch.id) ??
+    branches[0] ?? {
+      id: activeGraph.activeBranch.id,
+      name: activeGraph.activeBranch.name,
+      displayName: activeGraph.activeBranch.displayName,
+      color: activeGraph.activeBranch.color,
+      description: activeGraph.activeBranch.description,
+      targetRole: activeGraph.resume.title,
+      headVersionId: activeGraph.headCommit.id,
+      createdAt: activeGraph.activeBranch.createdAt,
+    };
 
-  const currentVersion = versions[0] ?? {
-    id: activeGraph.headCommit.id,
-    branchId: activeGraph.activeBranch.id,
-    parentVersionIds: activeGraph.headCommit.parentCommitIds,
-    timestamp: activeGraph.headCommit.createdAt,
-    author: user.fullName,
-    commitMessage: activeGraph.headCommit.message,
-    changeSummary: [],
-    changeCategory: 'initial' as const,
-    resumeData: savedResumeData,
-  };
+  const currentVersion =
+    versions.find((v) => v.id === activeGraph.headCommit.id) ??
+    versions[0] ?? {
+      id: activeGraph.headCommit.id,
+      branchId: activeGraph.activeBranch.id,
+      parentVersionIds: activeGraph.headCommit.parentCommitIds,
+      timestamp: activeGraph.headCommit.createdAt,
+      author: user.fullName,
+      commitMessage: activeGraph.headCommit.message,
+      changeSummary: [],
+      changeCategory: activeGraph.headCommit.category,
+      resumeData: savedResumeData,
+    };
 
   // 4. Protected Main Workspace (PostgreSQL-backed)
   return (
@@ -473,6 +884,15 @@ export default function App() {
         branches={branches}
         currentBranch={currentBranch}
         currentVersion={currentVersion}
+        totalCommitsCount={versions.length}
+        onSelectBranch={(branchId) => {
+          void handleSelectBranch(branchId);
+        }}
+        onOpenBranchManager={() => handleOpenBranchManager()}
+        onOpenCommitModal={openCommitModal}
+        onOpenVersionTree={() => {
+          void handleOpenVersionTree();
+        }}
         onOpenJdModal={() => setIsJdModalOpen(true)}
         onOpenAnalytics={() => setActiveView('analytics')}
         onOpenTracker={() => setActiveView('tracker')}
@@ -496,10 +916,13 @@ export default function App() {
           <span className="font-serif-display font-bold italic text-sm text-[#121212]">
             {activeGraph.resume.title}
           </span>
+          <span className="font-mono text-[10px] px-1.5 py-0.5 border border-[#121212]/30 bg-[#F4F1EA] text-[#121212]">
+            {currentBranch.name}@{currentVersion.id.slice(0, 8)}
+          </span>
           {hasUncommittedChanges ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#FFF8E6] border border-[#946B12] text-[#946B12] font-mono text-[10px] font-bold">
               <Clock className="w-3 h-3" />
-              UNSAVED LOCAL DRAFT (Branch commits arrive in Phase 4)
+              UNSAVED LOCAL DRAFT ({currentBranch.name})
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#ECFDF5] border border-[#264634] text-[#264634] font-mono text-[10px] font-bold">
@@ -512,6 +935,15 @@ export default function App() {
         <div className="flex items-center gap-2">
           {hasUncommittedChanges && (
             <>
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={openCommitModal}
+                className="flex items-center gap-1 px-2.5 py-1 bg-[#121212] hover:bg-[#2A2A2A] text-[#F4F1EA] border border-[#121212] text-[10px] font-sans font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+              >
+                <GitCommit className="w-3 h-3" />
+                <span>Commit to {currentBranch.name}</span>
+              </button>
               <button
                 type="button"
                 disabled={isMutating}
@@ -588,23 +1020,31 @@ export default function App() {
           />
         )}
 
-        {(activeView === 'diff' || activeView === 'tracker' || activeView === 'analytics') && (
+        {activeView === 'diff' && (
+          <SemanticDiffViewer
+            versions={versions}
+            branches={branches}
+            currentVersion={currentVersion}
+            draftResumeData={draftResume}
+            hasUncommittedChanges={hasUncommittedChanges}
+            initialFromVersionId={diffFromCommitId}
+            initialToVersionId={diffToCommitId}
+            onLoadCommitDiff={handleLoadServerDiff}
+          />
+        )}
+
+        {(activeView === 'tracker' || activeView === 'analytics') && (
           <div className="flex-1 flex items-center justify-center p-8">
             <div className="bg-[#FAF8F5] border border-[#121212] shadow-[6px_6px_0px_0px_#121212] max-w-lg p-6 space-y-3 text-center">
               <span className="font-mono text-[10px] uppercase tracking-[0.2em] px-2 py-0.5 bg-[#121212] text-[#F4F1EA]">
-                Phase 4 Roadmap
+                Roadmap Module
               </span>
               <h3 className="font-serif-display text-2xl font-bold italic text-[#121212]">
-                {activeView === 'diff'
-                  ? 'Semantic Diff Engine'
-                  : activeView === 'tracker'
-                    ? 'Application Tracker'
-                    : 'Trajectory Analytics'}
+                {activeView === 'tracker' ? 'Application Tracker' : 'Trajectory Analytics'}
               </h3>
               <p className="font-editorial-body text-sm text-[#121212]/75 italic">
-                Version history commits, multi-branch workflows, and backend comparison views are
-                scheduled for Phase 4. Your active PostgreSQL resume and unsaved local edits remain
-                available in the Editor and Preview views.
+                This tracking module is scheduled for a future milestone. Use Editor, Preview, and
+                Diff views for full PostgreSQL version control workflows.
               </p>
               <button
                 type="button"
@@ -623,10 +1063,63 @@ export default function App() {
         currentView={activeView}
         activeBranch={currentBranch.name}
         onOpenJdModal={() => setIsJdModalOpen(true)}
-        onOpenCommitModal={openSaveAsNewModal}
-        onOpenBranchManager={() => setAppMode('onboarding')}
+        onOpenCommitModal={openCommitModal}
+        onOpenBranchManager={() => handleOpenBranchManager()}
         onOpenOnboarding={() => setIsOnboardingGuideOpen(true)}
         onNavigateLanding={() => setAppMode('landing')}
+      />
+
+      <CommitModal
+        isOpen={isCommitModalOpen}
+        onClose={() => setIsCommitModalOpen(false)}
+        authorName={user.fullName}
+        currentBranch={currentBranch}
+        headVersion={currentVersion}
+        draftResumeData={draftResume}
+        isCommitting={isMutating}
+        error={commitModalError}
+        staleHeadInfo={staleHeadInfo}
+        onRefreshHead={handleRefreshStaleHead}
+        onForkFromBase={(baseCommitId) => {
+          handleOpenBranchManager(baseCommitId);
+        }}
+        onCommit={handleConfirmCommit}
+      />
+
+      <BranchManagerModal
+        isOpen={isBranchModalOpen}
+        onClose={() => setIsBranchModalOpen(false)}
+        branches={branches}
+        currentBranchId={currentBranch.id}
+        versions={versions}
+        initialSourceCommitId={forkSourceCommitId}
+        isSubmitting={isMutating}
+        error={branchModalError}
+        onSelectBranch={handleSelectBranch}
+        onCreateBranch={handleCreateBranch}
+      />
+
+      <VersionTreeModal
+        isOpen={isVersionTreeOpen}
+        onClose={() => setIsVersionTreeOpen(false)}
+        versions={versions}
+        branches={branches}
+        currentBranchId={currentBranch.id}
+        currentVersionId={currentVersion.id}
+        isMutating={isMutating}
+        onSelectCommit={async (commitId) => {
+          await handleEnsureCommitLoaded(commitId);
+        }}
+        onCheckoutToDraft={handleCheckoutCommitToDraft}
+        onRestoreToCommit={handleRestoreCommit}
+        onCompareWithVersion={(commitId) => {
+          setDiffFromCommitId(commitId);
+          setDiffToCommitId(currentVersion.id);
+          setActiveView('diff');
+        }}
+        onCreateBranchFromVersion={(commitId) => {
+          handleOpenBranchManager(commitId);
+        }}
       />
 
       {isSaveAsNewModalOpen && (

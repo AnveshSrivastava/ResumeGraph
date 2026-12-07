@@ -42,6 +42,15 @@ export function createResumeRouter(
   // CRUD operations
   resumeRouter.post('/resumes', controller.createResumeHandler);
   resumeRouter.get('/resumes', controller.listResumesHandler);
+  resumeRouter.get('/resumes/:id/history', controller.getResumeHistoryHandler);
+  resumeRouter.get('/resumes/:id/diff', controller.diffCommitsHandler);
+  resumeRouter.get('/resumes/:id/commits/:commitId', controller.getCommitByIdHandler);
+  resumeRouter.post('/resumes/:id/branches', controller.createBranchHandler);
+  resumeRouter.post('/resumes/:id/branches/:branchId/commits', controller.createCommitHandler);
+  resumeRouter.post(
+    '/resumes/:id/branches/:branchId/restore/:commitId',
+    controller.restoreCommitHandler
+  );
   resumeRouter.get('/resumes/:id', controller.getResumeByIdHandler);
   resumeRouter.delete('/resumes/:id', controller.deleteResumeHandler);
 
