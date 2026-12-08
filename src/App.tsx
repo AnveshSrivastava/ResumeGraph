@@ -13,6 +13,7 @@ import { DraftRecoveryModal } from './components/DraftRecoveryModal';
 import { JdOptimizerModal } from './components/JdOptimizerModal';
 import { ApplicationTracker } from './components/ApplicationTracker';
 import { SubmittedResumeModal } from './components/SubmittedResumeModal';
+import { AnalyticsDashboard } from './components/AnalyticsDashboard';
 import {
   ImportReviewModal,
   type ImportReviewModalState,
@@ -58,6 +59,7 @@ import type {
   ApiResumeWithGraph,
   ApiTransitionApplicationRequest,
   ApiUpdateApplicationRequest,
+  ApiResumeAnalyticsReport,
 } from './types/api';
 import type { ResumeBranch, ResumeData, ResumeVersion, SemanticDiffResult } from './types/resume';
 
@@ -158,8 +160,36 @@ export default function App() {
   const [applicationsError, setApplicationsError] = useState<string | null>(null);
   const [inspectedSubmission, setInspectedSubmission] =
     useState<ApiJobApplicationSummary | null>(null);
+
+  // Phase 9: Read-only Empirical Analytics state (isolated per active resume)
+  const [analyticsReport, setAnalyticsReport] = useState<ApiResumeAnalyticsReport | null>(null);
+  const [isLoadingAnalytics, setIsLoadingAnalytics] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+
   const activeResumeIdRef = React.useRef<string | null>(null);
   activeResumeIdRef.current = activeGraph?.resume.id ?? null;
+
+  const loadAnalyticsForResume = useCallback(
+    async (targetResumeId: string, signal?: AbortSignal) => {
+      setIsLoadingAnalytics(true);
+      setAnalyticsError(null);
+      try {
+        const data = await resumeApi.getAnalytics(targetResumeId, { signal });
+        if (signal?.aborted || activeResumeIdRef.current !== targetResumeId) return;
+        setAnalyticsReport(data);
+      } catch (err) {
+        if (signal?.aborted || activeResumeIdRef.current !== targetResumeId) return;
+        setAnalyticsError(
+          err instanceof Error ? err.message : 'Failed to load empirical analytics.'
+        );
+      } finally {
+        if (!signal?.aborted && activeResumeIdRef.current === targetResumeId) {
+          setIsLoadingAnalytics(false);
+        }
+      }
+    },
+    []
+  );
 
   const loadApplicationsForResume = useCallback(
     async (targetResumeId: string, signal?: AbortSignal) => {
@@ -199,6 +229,21 @@ export default function App() {
     void loadApplicationsForResume(activeResumeIdValue, controller.signal);
     return () => controller.abort();
   }, [activeResumeIdValue, activeView, loadApplicationsForResume]);
+
+  // Clear analytics state on resume switch and reload when viewing analytics
+  useEffect(() => {
+    setAnalyticsReport(null);
+    setAnalyticsError(null);
+    setIsLoadingAnalytics(false);
+
+    if (!activeResumeIdValue || activeView !== 'analytics') {
+      return;
+    }
+
+    const controller = new AbortController();
+    void loadAnalyticsForResume(activeResumeIdValue, controller.signal);
+    return () => controller.abort();
+  }, [activeResumeIdValue, activeView, loadAnalyticsForResume]);
 
   const applyGraphToWorkspace = useCallback(
     (
@@ -1657,27 +1702,14 @@ export default function App() {
         )}
 
         {activeView === 'analytics' && (
-          <div className="flex-1 flex items-center justify-center p-8">
-            <div className="bg-[#FAF8F5] border border-[#121212] shadow-[6px_6px_0px_0px_#121212] max-w-lg p-6 space-y-3 text-center">
-              <span className="font-mono text-[10px] uppercase tracking-[0.2em] px-2 py-0.5 bg-[#121212] text-[#F4F1EA]">
-                Roadmap Module
-              </span>
-              <h3 className="font-serif-display text-2xl font-bold italic text-[#121212]">
-                Trajectory Analytics
-              </h3>
-              <p className="font-editorial-body text-sm text-[#121212]/75 italic">
-                This tracking module is scheduled for a future milestone. Use Editor, Preview, and
-                Diff views for full PostgreSQL version control workflows.
-              </p>
-              <button
-                type="button"
-                onClick={() => setActiveView('editor')}
-                className="px-4 py-2 bg-[#121212] text-[#F4F1EA] text-xs font-sans font-bold uppercase tracking-wider cursor-pointer"
-              >
-                Return to Editor
-              </button>
-            </div>
-          </div>
+          <AnalyticsDashboard
+            report={analyticsReport}
+            isLoading={isLoadingAnalytics}
+            error={analyticsError}
+            onRefresh={async () => {
+              await loadAnalyticsForResume(activeGraph.resume.id);
+            }}
+          />
         )}
       </main>
 

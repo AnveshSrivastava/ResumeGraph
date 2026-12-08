@@ -871,3 +871,254 @@ export interface ApiTransitionApplicationRequest {
   commitId?: string | null;
   jdAnalysisId?: string | null;
 }
+
+// Phase 9 — Empirical Resume & Application Analytics (Read-Only)
+export type ApiSampleSizeStatus = 'empty' | 'small_sample' | 'observed';
+
+export type ApiCanonicalDiffSectionKey =
+  | 'personalInfo'
+  | 'summary'
+  | 'links'
+  | 'experience'
+  | 'projects'
+  | 'skills'
+  | 'education'
+  | 'certifications'
+  | 'achievements'
+  | 'publications'
+  | 'customSections'
+  | 'layout';
+
+export interface ApiStageProgressionRow {
+  stage:
+    | 'applied'
+    | 'screening'
+    | 'online_assessment'
+    | 'interview'
+    | 'offer'
+    | 'accepted'
+    | 'rejected'
+    | 'withdrawn';
+  uniqueApplicationsReachedCount: number;
+  currentStatusCount: number;
+  totalEffectiveOccurrencesCount: number;
+  rateOverSubmittedPercent: number | null;
+}
+
+export interface ApiApplicationFunnel {
+  sampleSizeStatus: ApiSampleSizeStatus;
+  smallSampleThreshold: number;
+  submittedTotalCount: number;
+  unsubmittedSummary: {
+    totalUnsubmittedCount: number;
+    savedCount: number;
+    withdrawnBeforeApplyCount: number;
+  };
+  progressionMetrics: {
+    anyProgressBeyondAppliedCount: number;
+    anyProgressRatePercent: number | null;
+    interviewReachedCount: number;
+    interviewRatePercent: number | null;
+    offerReachedCount: number;
+    offerRatePercent: number | null;
+    acceptedCount: number;
+    acceptedRatePercent: number | null;
+    rejectedCount: number;
+    withdrawnAfterSubmitCount: number;
+    activeInPipelineCount: number;
+    reopenedApplicationsCount: number;
+  };
+  stageProgression: ApiStageProgressionRow[];
+  correctedTransitionsExcludedCount: number;
+  disclaimer: string;
+}
+
+export interface ApiBranchOutcomeRow {
+  bucketKey: string;
+  kind: 'active_branch' | 'detached_historical_branch' | 'branchless_commit';
+  branchId: string | null;
+  branchName: string | null;
+  displayName: string;
+  color: string;
+  isDefault: boolean;
+  observedHistoricalBranchNames: string[];
+  submittedCount: number;
+  sampleSizeStatus: ApiSampleSizeStatus;
+  screeningCount: number;
+  onlineAssessmentCount: number;
+  interviewCount: number;
+  offerCount: number;
+  acceptedCount: number;
+  rejectedCount: number;
+  withdrawnCount: number;
+  activeCount: number;
+  interviewRatePercent: number | null;
+  offerRatePercent: number | null;
+  unsubmittedSavedCount: number;
+}
+
+export interface ApiBranchOutcomes {
+  totalSubmittedApplications: number;
+  buckets: ApiBranchOutcomeRow[];
+  attributionNotes: string[];
+  disclaimer: string;
+}
+
+export interface ApiSectionModificationRow {
+  sectionKey: ApiCanonicalDiffSectionKey;
+  sectionName: string;
+  commitsTouchingSection: number;
+  modificationRatePercent: number | null;
+  totalEntityChanges: number;
+}
+
+export interface ApiResumeEvolution {
+  totalCommits: number;
+  countsByCategory: {
+    initial: number;
+    feat: number;
+    fix: number;
+    refactor: number;
+    aiOpt: number;
+    merge: number;
+    restore: number;
+  };
+  aiOptimizationShareOfNonInitialPercent: number | null;
+  analyzedEditingCommitsCount: number;
+  excludedCommitCounts: {
+    initial: number;
+    merge: number;
+    restore: number;
+    missingParent: number;
+  };
+  sectionModificationFrequencyStatus:
+    | 'complete'
+    | 'no_editing_commits'
+    | 'exceeds_inline_diff_limit';
+  sectionModificationFrequency: ApiSectionModificationRow[];
+  commitActivityByDate: Array<{ date: string; totalCommits: number; aiOptCommits: number }>;
+  branches: Array<{
+    branchId: string;
+    name: string;
+    displayName: string;
+    color: string;
+    isDefault: boolean;
+    headCommitId: string | null;
+    directCommitCount: number;
+    createdAt: string;
+  }>;
+  evolutionNotes: string[];
+}
+
+export interface ApiDocumentedSkillEntry {
+  normalizedKey: string;
+  displayName: string;
+  sources: Array<'skill_category' | 'experience' | 'project' | 'custom_section'>;
+}
+
+export interface ApiAlgorithmVersionScoreSummary {
+  algorithmVersion: string;
+  scoredCount: number;
+  averageScore: number | null;
+  minScore: number | null;
+  maxScore: number | null;
+}
+
+export interface ApiApplicationJdCohortSummary {
+  totalApplications: number;
+  preSubmissionCount?: number;
+  atSubmissionCount?: number;
+  scoredCount: number;
+  insufficientRequirementsCount: number;
+  deletedAnalysisRecordCount: number;
+  byAlgorithmVersion: ApiAlgorithmVersionScoreSummary[];
+}
+
+export interface ApiSkillCoverageAndAlignment {
+  documentedSkillCoverage: {
+    initialCommitId: string | null;
+    defaultBranchId: string | null;
+    defaultBranchName: string | null;
+    defaultBranchHeadCommitId: string | null;
+    initialUniqueSkillsCount: number;
+    defaultHeadUniqueSkillsCount: number;
+    unionAcrossBranchHeadsCount: number;
+    addedInDefaultHead: ApiDocumentedSkillEntry[];
+    removedFromDefaultHead: ApiDocumentedSkillEntry[];
+    defaultHeadSkills: ApiDocumentedSkillEntry[];
+    branchHeadCoverage: Array<{
+      branchId: string;
+      name: string;
+      displayName: string;
+      isDefault: boolean;
+      headCommitId: string | null;
+      uniqueSkillsCount: number;
+    }>;
+    defaultBranchAncestryTimeline: Array<{
+      commitId: string;
+      createdAt: string;
+      category: string;
+      uniqueSkillsCount: number;
+      addedCountSinceParent: number;
+      removedCountSinceParent: number;
+    }>;
+    coverageNote: string;
+  };
+  jdAlignmentSummary: {
+    totalAnalysisRuns: number;
+    commitTargetRunsCount: number;
+    draftTargetRunsCount: number;
+    scoredRunsCount: number;
+    insufficientRequirementsRunsCount: number;
+    byAlgorithmVersion: ApiAlgorithmVersionScoreSummary[];
+    analysesTimeline: Array<{
+      id: string;
+      evaluatedAt: string;
+      company: string;
+      jobTitle: string;
+      targetType: 'commit' | 'draft';
+      commitId: string | null;
+      branchId: string | null;
+      algorithmVersion: string;
+      alignmentScore: number | null;
+      insufficientRequirements: boolean;
+    }>;
+    methodologyNote: string;
+  };
+  applicationJdAttribution: {
+    availableAtSubmission: ApiApplicationJdCohortSummary;
+    retrospectivePostSubmission: ApiApplicationJdCohortSummary;
+    unlinkedSubmittedCount: number;
+  };
+  requirementCoverage: {
+    eligibleAnalysisRunsDenominator: number;
+    negativeRequirementsExcludedCount: number;
+    totalPositiveRequirementsEvaluated: number;
+    required: { total: number; matched: number; partial: number; missing: number };
+    preferred: { total: number; matched: number; partial: number; missing: number };
+    topRecurringMissingTerms: Array<{
+      normalizedTerm: string;
+      displayTerm: string;
+      analysisRunsCount: number;
+      shareOfEligibleRunsPercent: number | null;
+    }>;
+    note: string;
+  };
+}
+
+export interface ApiResumeAnalyticsReport {
+  resumeId: string;
+  resumeTitle: string;
+  computedAt: string;
+  reportCompleteness: {
+    isComplete: boolean;
+    totalCommits: number;
+    totalApplications: number;
+    totalJdAnalyses: number;
+    notes: string[];
+  };
+  funnel: ApiApplicationFunnel;
+  branchOutcomes: ApiBranchOutcomes;
+  evolution: ApiResumeEvolution;
+  skillCoverageAndAlignment: ApiSkillCoverageAndAlignment;
+}

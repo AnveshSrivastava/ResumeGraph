@@ -1988,10 +1988,136 @@ describe('Protected App Integration Workflow', () => {
       (document.getElementById('resume-summary-textarea') as HTMLTextAreaElement).value
     ).toBe('UNSAVED WORKSPACE DRAFT MUST SURVIVE');
 
-    // Verify Analytics tab still renders deferred roadmap placeholder untouched
+    // Verify Analytics tab mounts live Phase 9 empirical AnalyticsDashboard cleanly
+    vi.spyOn(resumeApi, 'getAnalytics').mockResolvedValue({
+      resumeId: resumeA.resume.id,
+      resumeTitle: 'Resume A',
+      computedAt: '2026-12-08T12:00:00.000Z',
+      reportCompleteness: {
+        isComplete: true,
+        totalCommits: 2,
+        totalApplications: 1,
+        totalJdAnalyses: 0,
+        notes: [],
+      },
+      funnel: {
+        sampleSizeStatus: 'small_sample',
+        smallSampleThreshold: 5,
+        submittedTotalCount: 1,
+        unsubmittedSummary: {
+          totalUnsubmittedCount: 0,
+          savedCount: 0,
+          withdrawnBeforeApplyCount: 0,
+        },
+        progressionMetrics: {
+          anyProgressBeyondAppliedCount: 0,
+          anyProgressRatePercent: 0,
+          interviewReachedCount: 0,
+          interviewRatePercent: 0,
+          offerReachedCount: 0,
+          offerRatePercent: 0,
+          acceptedCount: 0,
+          acceptedRatePercent: 0,
+          rejectedCount: 0,
+          withdrawnAfterSubmitCount: 0,
+          activeInPipelineCount: 1,
+          reopenedApplicationsCount: 0,
+        },
+        stageProgression: [],
+        correctedTransitionsExcludedCount: 0,
+        disclaimer: 'Based on currently retained records.',
+      },
+      branchOutcomes: {
+        totalSubmittedApplications: 1,
+        buckets: [],
+        attributionNotes: [],
+        disclaimer: 'Descriptive.',
+      },
+      evolution: {
+        totalCommits: 2,
+        countsByCategory: {
+          initial: 1,
+          feat: 1,
+          fix: 0,
+          refactor: 0,
+          aiOpt: 0,
+          merge: 0,
+          restore: 0,
+        },
+        aiOptimizationShareOfNonInitialPercent: 0,
+        analyzedEditingCommitsCount: 1,
+        excludedCommitCounts: {
+          initial: 1,
+          merge: 0,
+          restore: 0,
+          missingParent: 0,
+        },
+        sectionModificationFrequencyStatus: 'complete',
+        sectionModificationFrequency: [],
+        commitActivityByDate: [],
+        branches: [],
+        evolutionNotes: [],
+      },
+      skillCoverageAndAlignment: {
+        documentedSkillCoverage: {
+          initialCommitId: null,
+          defaultBranchId: null,
+          defaultBranchName: 'main',
+          defaultBranchHeadCommitId: null,
+          initialUniqueSkillsCount: 0,
+          defaultHeadUniqueSkillsCount: 0,
+          unionAcrossBranchHeadsCount: 0,
+          addedInDefaultHead: [],
+          removedFromDefaultHead: [],
+          defaultHeadSkills: [],
+          branchHeadCoverage: [],
+          defaultBranchAncestryTimeline: [],
+          coverageNote: 'Documented skill coverage only.',
+        },
+        jdAlignmentSummary: {
+          totalAnalysisRuns: 0,
+          commitTargetRunsCount: 0,
+          draftTargetRunsCount: 0,
+          scoredRunsCount: 0,
+          insufficientRequirementsRunsCount: 0,
+          byAlgorithmVersion: [],
+          analysesTimeline: [],
+          methodologyNote: 'Runs only.',
+        },
+        applicationJdAttribution: {
+          availableAtSubmission: {
+            totalApplications: 0,
+            preSubmissionCount: 0,
+            atSubmissionCount: 0,
+            scoredCount: 0,
+            insufficientRequirementsCount: 0,
+            deletedAnalysisRecordCount: 0,
+            byAlgorithmVersion: [],
+          },
+          retrospectivePostSubmission: {
+            totalApplications: 0,
+            scoredCount: 0,
+            insufficientRequirementsCount: 0,
+            deletedAnalysisRecordCount: 0,
+            byAlgorithmVersion: [],
+          },
+          unlinkedSubmittedCount: 1,
+        },
+        requirementCoverage: {
+          eligibleAnalysisRunsDenominator: 0,
+          negativeRequirementsExcludedCount: 0,
+          totalPositiveRequirementsEvaluated: 0,
+          required: { total: 0, matched: 0, partial: 0, missing: 0 },
+          preferred: { total: 0, matched: 0, partial: 0, missing: 0 },
+          topRecurringMissingTerms: [],
+          note: 'Once per run.',
+        },
+      },
+    });
     fireEvent.click(screen.getByRole('button', { name: /Analytics/i }));
-    expect(screen.getByText(/Trajectory Analytics/i)).toBeInTheDocument();
-    expect(screen.getByText(/scheduled for a future milestone/i)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByText(/Resume & Application Analytics — Resume A/i)).toBeInTheDocument()
+    );
 
     // Switch back to Applications and then switch to Resume B -> Stripe from Resume A must vanish
     fireEvent.click(screen.getByRole('button', { name: /Applications/i }));
@@ -1999,5 +2125,215 @@ describe('Protected App Integration Workflow', () => {
     fireEvent.click(screen.getByTitle(/Switch active PostgreSQL resume/i));
     fireEvent.click(screen.getByText('Resume B'));
     await waitFor(() => expect(screen.queryByText('Stripe')).toBeNull());
+  });
+
+  it('Phase 9: blocks delayed getAnalytics response from Resume A from overwriting Resume B workspace and preserves working draft', async () => {
+    const resA = makeGraph('u-p9', 'res-p9-a', 'br-p9-a', 'Track Alpha', 'Draft Summary A');
+    const resB = makeGraph('u-p9', 'res-p9-b', 'br-p9-b', 'Track Beta', 'Draft Summary B');
+
+    vi.spyOn(authApi, 'me').mockResolvedValue({
+      user: {
+        id: 'u-p9',
+        email: 'p9race@example.com',
+        fullName: 'Race Checker',
+        createdAt: '2026-12-01T00:00:00Z',
+      },
+      csrfToken: 'csrf-p9',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    vi.spyOn(resumeApi, 'listResumes').mockResolvedValue([resA.resume, resB.resume]);
+    vi.spyOn(resumeApi, 'getResume').mockImplementation(async (id) =>
+      id === resB.resume.id ? resB : resA
+    );
+    vi.spyOn(resumeApi, 'getHistory').mockImplementation(async (id) => ({
+      resume: id === resB.resume.id ? resB.resume : resA.resume,
+      branches: id === resB.resume.id ? resB.branches : resA.branches,
+      commits: [],
+      rootCommitId: id === resB.resume.id ? resB.headCommit.id : resA.headCommit.id,
+    }));
+
+    let resolveDelayedA!: (val: any) => void;
+    const delayedPromiseA = new Promise((resolve) => {
+      resolveDelayedA = resolve;
+    });
+
+    const analyticsReportB = {
+      resumeId: resB.resume.id,
+      resumeTitle: 'Track Beta',
+      computedAt: '2026-12-08T12:00:00.000Z',
+      reportCompleteness: {
+        isComplete: true,
+        totalCommits: 1,
+        totalApplications: 0,
+        totalJdAnalyses: 0,
+        notes: [],
+      },
+      funnel: {
+        sampleSizeStatus: 'empty' as const,
+        smallSampleThreshold: 5,
+        submittedTotalCount: 0,
+        unsubmittedSummary: {
+          totalUnsubmittedCount: 0,
+          savedCount: 0,
+          withdrawnBeforeApplyCount: 0,
+        },
+        progressionMetrics: {
+          anyProgressBeyondAppliedCount: 0,
+          anyProgressRatePercent: null,
+          interviewReachedCount: 0,
+          interviewRatePercent: null,
+          offerReachedCount: 0,
+          offerRatePercent: null,
+          acceptedCount: 0,
+          acceptedRatePercent: null,
+          rejectedCount: 0,
+          withdrawnAfterSubmitCount: 0,
+          activeInPipelineCount: 0,
+          reopenedApplicationsCount: 0,
+        },
+        stageProgression: [],
+        correctedTransitionsExcludedCount: 0,
+        disclaimer: 'Based on currently retained records.',
+      },
+      branchOutcomes: {
+        totalSubmittedApplications: 0,
+        buckets: [],
+        attributionNotes: [],
+        disclaimer: 'Descriptive.',
+      },
+      evolution: {
+        totalCommits: 1,
+        countsByCategory: {
+          initial: 1,
+          feat: 0,
+          fix: 0,
+          refactor: 0,
+          aiOpt: 0,
+          merge: 0,
+          restore: 0,
+        },
+        aiOptimizationShareOfNonInitialPercent: null,
+        analyzedEditingCommitsCount: 0,
+        excludedCommitCounts: {
+          initial: 1,
+          merge: 0,
+          restore: 0,
+          missingParent: 0,
+        },
+        sectionModificationFrequencyStatus: 'no_editing_commits' as const,
+        sectionModificationFrequency: [],
+        commitActivityByDate: [],
+        branches: [],
+        evolutionNotes: [],
+      },
+      skillCoverageAndAlignment: {
+        documentedSkillCoverage: {
+          initialCommitId: null,
+          defaultBranchId: null,
+          defaultBranchName: 'main',
+          defaultBranchHeadCommitId: null,
+          initialUniqueSkillsCount: 0,
+          defaultHeadUniqueSkillsCount: 0,
+          unionAcrossBranchHeadsCount: 0,
+          addedInDefaultHead: [],
+          removedFromDefaultHead: [],
+          defaultHeadSkills: [],
+          branchHeadCoverage: [],
+          defaultBranchAncestryTimeline: [],
+          coverageNote: '',
+        },
+        jdAlignmentSummary: {
+          totalAnalysisRuns: 0,
+          commitTargetRunsCount: 0,
+          draftTargetRunsCount: 0,
+          scoredRunsCount: 0,
+          insufficientRequirementsRunsCount: 0,
+          byAlgorithmVersion: [],
+          analysesTimeline: [],
+          methodologyNote: '',
+        },
+        applicationJdAttribution: {
+          availableAtSubmission: {
+            totalApplications: 0,
+            preSubmissionCount: 0,
+            atSubmissionCount: 0,
+            scoredCount: 0,
+            insufficientRequirementsCount: 0,
+            deletedAnalysisRecordCount: 0,
+            byAlgorithmVersion: [],
+          },
+          retrospectivePostSubmission: {
+            totalApplications: 0,
+            scoredCount: 0,
+            insufficientRequirementsCount: 0,
+            deletedAnalysisRecordCount: 0,
+            byAlgorithmVersion: [],
+          },
+          unlinkedSubmittedCount: 0,
+        },
+        requirementCoverage: {
+          eligibleAnalysisRunsDenominator: 0,
+          negativeRequirementsExcludedCount: 0,
+          totalPositiveRequirementsEvaluated: 0,
+          required: { total: 0, matched: 0, partial: 0, missing: 0 },
+          preferred: { total: 0, matched: 0, partial: 0, missing: 0 },
+          topRecurringMissingTerms: [],
+          note: '',
+        },
+      },
+    };
+
+    vi.spyOn(resumeApi, 'getAnalytics').mockImplementation(async (id) => {
+      if (id === resA.resume.id) {
+        return delayedPromiseA as Promise<any>;
+      }
+      return analyticsReportB;
+    });
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    );
+    await waitFor(() => expect(screen.getByText(/PostgreSQL Record:/i)).toBeInTheDocument());
+
+    // Add unsaved draft edit on Resume A
+    fireEvent.click(screen.getByRole('button', { name: /Executive Summary/i }));
+    fireEvent.change(document.getElementById('resume-summary-textarea')!, {
+      target: { value: 'KEEP UNSAVED DRAFT ACROSS ANALYTICS' },
+    });
+
+    // Click Analytics on Resume A (request stays in flight)
+    fireEvent.click(screen.getByRole('button', { name: /Analytics/i }));
+    expect(
+      screen.getByText(/Computing empirical ledger from PostgreSQL snapshot/i)
+    ).toBeInTheDocument();
+
+    // Switch to Resume B while Resume A analytics are still loading
+    fireEvent.click(screen.getByTitle(/Switch active PostgreSQL resume/i));
+    fireEvent.click(screen.getByText('Track Beta'));
+    await waitFor(() => expect(screen.getAllByText('Track Beta').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByRole('button', { name: /Analytics/i }));
+    await waitFor(() =>
+      expect(screen.getByText(/Resume & Application Analytics — Track Beta/i)).toBeInTheDocument()
+    );
+
+    // Resolve delayed response for Resume A with a distinct sentinel title
+    resolveDelayedA({ ...analyticsReportB, resumeId: resA.resume.id, resumeTitle: 'STALE LEAKED RESUME A' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText(/STALE LEAKED RESUME A/i)).toBeNull();
+
+    // Switch back to Resume A Editor -> unsaved local draft survived cleanly
+    fireEvent.click(screen.getByTitle(/Switch active PostgreSQL resume/i));
+    fireEvent.click(screen.getByText('Track Alpha'));
+    await waitFor(() =>
+      expect(screen.getByText(/UNSAVED LOCAL DRAFT/i)).toBeInTheDocument()
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Executive Summary/i }));
+    await waitFor(() =>
+      expect(
+        (document.getElementById('resume-summary-textarea') as HTMLTextAreaElement).value
+      ).toBe('KEEP UNSAVED DRAFT ACROSS ANALYTICS')
+    );
   });
 });

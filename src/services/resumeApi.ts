@@ -29,6 +29,7 @@ import type {
   ApiCreateApplicationRequest,
   ApiUpdateApplicationRequest,
   ApiTransitionApplicationRequest,
+  ApiResumeAnalyticsReport,
 } from '../types/api';
 
 export function createResumeApi(client: ApiClient = apiClient) {
@@ -304,6 +305,16 @@ export function createResumeApi(client: ApiClient = apiClient) {
     ): Promise<void> {
       return client.del<void>(
         `/api/resumes/${encodeURIComponent(resumeId)}/applications/${encodeURIComponent(applicationId)}?expectedVersion=${expectedVersion}`
+      );
+    },
+
+    getAnalytics(
+      resumeId: string,
+      options?: { signal?: AbortSignal }
+    ): Promise<ApiResumeAnalyticsReport> {
+      return client.get<ApiResumeAnalyticsReport>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/analytics`,
+        { signal: options?.signal }
       );
     },
   };

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { createResumeController } from '../controllers/resume.controller';
 import { createApplicationController } from '../controllers/application.controller';
+import { createAnalyticsController } from '../controllers/analytics.controller';
 import { uploadResumeMiddleware } from '../middlewares/upload.middleware';
 import { createRequireAuth } from '../middlewares/auth.middleware';
 import { createRequireCsrfAndOrigin } from '../middlewares/csrf.middleware';
@@ -10,6 +11,7 @@ import { ResumeService, resumeService } from '../services/resume.service';
 import { ResumeIngestionService, resumeIngestionService } from '../services/resume-ingestion.service';
 import { JdAnalysisService, jdAnalysisService } from '../services/jdAnalysis.service';
 import { ApplicationService, applicationService } from '../services/application.service';
+import { AnalyticsService, analyticsService } from '../services/analytics.service';
 import { createAiRateLimiter } from '../middlewares/rateLimit.middleware';
 
 export interface ResumeRouterDeps {
@@ -18,6 +20,7 @@ export interface ResumeRouterDeps {
   resumeIngestionService?: ResumeIngestionService;
   jdAnalysisService?: JdAnalysisService;
   applicationService?: ApplicationService;
+  analyticsService?: AnalyticsService;
   aiRateLimitWindowMs?: number;
   aiRateLimitMax?: number;
 }
@@ -34,6 +37,7 @@ export function createResumeRouter(
     deps.jdAnalysisService ?? jdAnalysisService
   );
   const appController = createApplicationController(deps.applicationService ?? applicationService);
+  const analyticsController = createAnalyticsController(deps.analyticsService ?? analyticsService);
   const aiRateLimiter = createAiRateLimiter({
     windowMs: deps.aiRateLimitWindowMs ?? envConfig.AI_RATE_LIMIT_WINDOW_MS,
     max: deps.aiRateLimitMax ?? envConfig.AI_RATE_LIMIT_MAX,
@@ -111,6 +115,9 @@ export function createResumeRouter(
     '/resumes/:id/applications/:applicationId',
     appController.deleteApplicationHandler
   );
+
+  // Phase 9: Read-only Empirical Resume & Application Analytics
+  resumeRouter.get('/resumes/:id/analytics', analyticsController.getResumeAnalyticsHandler);
 
   resumeRouter.get('/resumes/:id', controller.getResumeByIdHandler);
   resumeRouter.delete('/resumes/:id', controller.deleteResumeHandler);
