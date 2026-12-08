@@ -23,6 +23,12 @@ import type {
   ApiResumeSummary,
   ApiResumeWithGraph,
   ApiStructuralDiffResult,
+  ApiJobApplicationSummary,
+  ApiJobApplicationDetail,
+  ApiCompatibleJdAnalysis,
+  ApiCreateApplicationRequest,
+  ApiUpdateApplicationRequest,
+  ApiTransitionApplicationRequest,
 } from '../types/api';
 
 export function createResumeApi(client: ApiClient = apiClient) {
@@ -217,6 +223,87 @@ export function createResumeApi(client: ApiClient = apiClient) {
     deleteJdAnalysis(resumeId: string, analysisId: string): Promise<void> {
       return client.del<void>(
         `/api/resumes/${encodeURIComponent(resumeId)}/jd-analyses/${encodeURIComponent(analysisId)}`
+      );
+    },
+
+    listApplications(
+      resumeId: string,
+      options?: { signal?: AbortSignal }
+    ): Promise<ApiJobApplicationSummary[]> {
+      return client.get<ApiJobApplicationSummary[]>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/applications`,
+        { signal: options?.signal }
+      );
+    },
+
+    getApplication(
+      resumeId: string,
+      applicationId: string,
+      options?: { signal?: AbortSignal }
+    ): Promise<ApiJobApplicationDetail> {
+      return client.get<ApiJobApplicationDetail>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/applications/${encodeURIComponent(applicationId)}`,
+        { signal: options?.signal }
+      );
+    },
+
+    listCompatibleAnalysesForCommit(
+      resumeId: string,
+      commitId: string,
+      options?: { signal?: AbortSignal }
+    ): Promise<ApiCompatibleJdAnalysis[]> {
+      return client.get<ApiCompatibleJdAnalysis[]>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/applications/compatible-analyses?commitId=${encodeURIComponent(commitId)}`,
+        { signal: options?.signal }
+      );
+    },
+
+    createApplication(
+      resumeId: string,
+      request: ApiCreateApplicationRequest,
+      options?: { idempotencyKey?: string; signal?: AbortSignal }
+    ): Promise<ApiJobApplicationDetail> {
+      return client.post<ApiJobApplicationDetail>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/applications`,
+        request,
+        {
+          ...(options?.idempotencyKey
+            ? { headers: { 'Idempotency-Key': options.idempotencyKey } }
+            : {}),
+          ...(options?.signal ? { signal: options.signal } : {}),
+        }
+      );
+    },
+
+    updateApplication(
+      resumeId: string,
+      applicationId: string,
+      request: ApiUpdateApplicationRequest
+    ): Promise<ApiJobApplicationDetail> {
+      return client.patch<ApiJobApplicationDetail>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/applications/${encodeURIComponent(applicationId)}`,
+        request
+      );
+    },
+
+    transitionApplication(
+      resumeId: string,
+      applicationId: string,
+      request: ApiTransitionApplicationRequest
+    ): Promise<ApiJobApplicationDetail> {
+      return client.post<ApiJobApplicationDetail>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/applications/${encodeURIComponent(applicationId)}/transitions`,
+        request
+      );
+    },
+
+    deleteApplication(
+      resumeId: string,
+      applicationId: string,
+      expectedVersion: number
+    ): Promise<void> {
+      return client.del<void>(
+        `/api/resumes/${encodeURIComponent(resumeId)}/applications/${encodeURIComponent(applicationId)}?expectedVersion=${expectedVersion}`
       );
     },
   };

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { createResumeController } from '../controllers/resume.controller';
+import { createApplicationController } from '../controllers/application.controller';
 import { uploadResumeMiddleware } from '../middlewares/upload.middleware';
 import { createRequireAuth } from '../middlewares/auth.middleware';
 import { createRequireCsrfAndOrigin } from '../middlewares/csrf.middleware';
@@ -8,6 +9,7 @@ import { SessionService, sessionService } from '../services/auth/session.service
 import { ResumeService, resumeService } from '../services/resume.service';
 import { ResumeIngestionService, resumeIngestionService } from '../services/resume-ingestion.service';
 import { JdAnalysisService, jdAnalysisService } from '../services/jdAnalysis.service';
+import { ApplicationService, applicationService } from '../services/application.service';
 import { createAiRateLimiter } from '../middlewares/rateLimit.middleware';
 
 export interface ResumeRouterDeps {
@@ -15,6 +17,7 @@ export interface ResumeRouterDeps {
   resumeService?: ResumeService;
   resumeIngestionService?: ResumeIngestionService;
   jdAnalysisService?: JdAnalysisService;
+  applicationService?: ApplicationService;
   aiRateLimitWindowMs?: number;
   aiRateLimitMax?: number;
 }
@@ -30,6 +33,7 @@ export function createResumeRouter(
     deps.resumeIngestionService ?? resumeIngestionService,
     deps.jdAnalysisService ?? jdAnalysisService
   );
+  const appController = createApplicationController(deps.applicationService ?? applicationService);
   const aiRateLimiter = createAiRateLimiter({
     windowMs: deps.aiRateLimitWindowMs ?? envConfig.AI_RATE_LIMIT_WINDOW_MS,
     max: deps.aiRateLimitMax ?? envConfig.AI_RATE_LIMIT_MAX,
@@ -83,6 +87,31 @@ export function createResumeRouter(
   resumeRouter.post('/resumes/:id/jd-analyses', aiRateLimiter, controller.createJdAnalysisHandler);
   resumeRouter.get('/resumes/:id/jd-analyses/:analysisId', controller.getJdAnalysisByIdHandler);
   resumeRouter.delete('/resumes/:id/jd-analyses/:analysisId', controller.deleteJdAnalysisHandler);
+
+  // Phase 8: Application Pipeline Ledger
+  resumeRouter.get(
+    '/resumes/:id/applications/compatible-analyses',
+    appController.listCompatibleAnalysesHandler
+  );
+  resumeRouter.get('/resumes/:id/applications', appController.listApplicationsHandler);
+  resumeRouter.post('/resumes/:id/applications', appController.createApplicationHandler);
+  resumeRouter.get(
+    '/resumes/:id/applications/:applicationId',
+    appController.getApplicationByIdHandler
+  );
+  resumeRouter.patch(
+    '/resumes/:id/applications/:applicationId',
+    appController.updateApplicationHandler
+  );
+  resumeRouter.post(
+    '/resumes/:id/applications/:applicationId/transitions',
+    appController.transitionApplicationHandler
+  );
+  resumeRouter.delete(
+    '/resumes/:id/applications/:applicationId',
+    appController.deleteApplicationHandler
+  );
+
   resumeRouter.get('/resumes/:id', controller.getResumeByIdHandler);
   resumeRouter.delete('/resumes/:id', controller.deleteResumeHandler);
 

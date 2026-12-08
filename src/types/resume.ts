@@ -328,7 +328,21 @@ export interface JdMatchReport {
   suggestions: AtsSuggestion[];
 }
 
-// Application Tracker
+export const CANONICAL_APPLICATION_STATUSES = [
+  'saved',
+  'applied',
+  'screening',
+  'online_assessment',
+  'interview',
+  'offer',
+  'accepted',
+  'rejected',
+  'withdrawn',
+] as const;
+
+export type CanonicalApplicationStatus = (typeof CANONICAL_APPLICATION_STATUSES)[number];
+
+// Legacy type preserved untouched for deferred AnalyticsDashboard placeholder until Phase 9
 export type ApplicationStatus =
   | 'Saved'
   | 'Applied'
@@ -338,12 +352,7 @@ export type ApplicationStatus =
   | 'Offer'
   | 'Accepted'
   | 'Rejected'
-  | 'saved'
-  | 'applied'
-  | 'screening'
-  | 'interview'
-  | 'offer'
-  | 'rejected';
+  | CanonicalApplicationStatus;
 
 export interface JobApplication {
   id: string;

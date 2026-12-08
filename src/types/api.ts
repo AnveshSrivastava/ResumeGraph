@@ -742,3 +742,132 @@ export type ApiCreateJdAnalysisRequest =
       jobTitle: string;
       jdText: string;
     };
+
+// Phase 8 — Application Pipeline Ledger & Submission Provenance
+export type ApiApplicationStatus =
+  | 'saved'
+  | 'applied'
+  | 'screening'
+  | 'online_assessment'
+  | 'interview'
+  | 'offer'
+  | 'accepted'
+  | 'rejected'
+  | 'withdrawn';
+
+export type ApiApplicationEventType = 'created' | 'stage_transition' | 'stage_correction';
+export type ApiJdLinkedContext = 'pre_submission' | 'submission' | 'retrospective';
+
+export interface ApiApplicationEvent {
+  id: string;
+  resumeId: string;
+  applicationId: string;
+  sequenceNumber: number;
+  applicationVersion: number;
+  eventType: ApiApplicationEventType;
+  fromStatus: ApiApplicationStatus | null;
+  toStatus: ApiApplicationStatus;
+  eventDate: string;
+  note: string;
+  isCorrection: boolean;
+  correctsEventId: string | null;
+  supersededByEventId: string | null;
+  createdAt: string;
+}
+
+export interface ApiJobApplicationSummary {
+  id: string;
+  resumeId: string;
+  company: string;
+  jobTitle: string;
+  location: string | null;
+  salaryRange: string | null;
+  jobUrl: string | null;
+  notes: string;
+  status: ApiApplicationStatus;
+  branchId: string | null;
+  submittedBranchName: string | null;
+  branchDisplayName: string | null;
+  isBranchDetached: boolean;
+  commitId: string | null;
+  commitMessage: string | null;
+  commitCategory: string | null;
+  commitCreatedAt: string | null;
+  jdAnalysisId: string | null;
+  jdAlignmentScoreSnapshot: number | null;
+  jdEvaluatedSnapshotHash: string | null;
+  jdAnalysisAlgorithmVersion: string | null;
+  jdAnalyzedAt: string | null;
+  jdLinkedAt: string | null;
+  jdLinkedContext: ApiJdLinkedContext | null;
+  isJdAnalysisDeleted: boolean;
+  appliedDate: string | null;
+  submittedAt: string | null;
+  hasSubmitted: boolean;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApiJobApplicationDetail extends ApiJobApplicationSummary {
+  events: ApiApplicationEvent[];
+  effectiveEvents: ApiApplicationEvent[];
+  effectiveReachedStatuses: ApiApplicationStatus[];
+}
+
+export interface ApiCompatibleJdAnalysis {
+  id: string;
+  resumeId: string;
+  targetType: 'commit' | 'draft';
+  branchId: string | null;
+  commitId: string | null;
+  evaluatedSnapshotHash: string;
+  evaluatedAt: string;
+  algorithmVersion: string;
+  company: string;
+  jobTitle: string;
+  alignmentScore: number | null;
+  insufficientRequirements: boolean;
+  compatibilityReason: 'exact_commit_match' | 'exact_snapshot_hash_match';
+  createdAt: string;
+}
+
+export interface ApiCreateApplicationRequest {
+  company: string;
+  jobTitle: string;
+  location?: string | null;
+  salaryRange?: string | null;
+  jobUrl?: string | null;
+  notes?: string;
+  status?: 'saved' | 'applied';
+  branchId?: string | null;
+  commitId?: string | null;
+  jdAnalysisId?: string | null;
+  appliedDate?: string;
+}
+
+export interface ApiUpdateApplicationRequest {
+  expectedVersion: number;
+  company?: string;
+  jobTitle?: string;
+  location?: string | null;
+  salaryRange?: string | null;
+  jobUrl?: string | null;
+  notes?: string;
+  branchId?: string | null;
+  commitId?: string | null;
+  jdAnalysisId?: string | null;
+}
+
+export interface ApiTransitionApplicationRequest {
+  expectedVersion: number;
+  toStatus: ApiApplicationStatus;
+  eventDate?: string;
+  appliedDate?: string;
+  note?: string;
+  isCorrection?: boolean;
+  correctsEventId?: string | null;
+  branchId?: string | null;
+  commitId?: string | null;
+  jdAnalysisId?: string | null;
+}

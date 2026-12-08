@@ -8,6 +8,7 @@ import {
   jsonb,
   timestamp,
   index,
+  uniqueIndex,
   check,
   foreignKey,
 } from 'drizzle-orm/pg-core';
@@ -43,6 +44,7 @@ export const jdAnalyses = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    uniqueIndex('jd_analyses_resume_id_id_uidx').on(table.resumeId, table.id),
     index('jd_analyses_resume_created_idx').on(table.resumeId, table.createdAt),
     index('jd_analyses_commit_id_idx').on(table.commitId),
     check('jd_analyses_target_type_chk', sql`${table.targetType} IN ('commit', 'draft')`),

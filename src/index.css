@@ -118,7 +118,8 @@
 
   .no-print,
   header,
-  nav {
+  nav,
+  body > canvas {
     display: none !important;
   }
 
@@ -163,5 +164,21 @@
   .print-bullet-item {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+
+  .print-modal-root {
+    position: static !important;
+    inset: auto !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
   }
 }

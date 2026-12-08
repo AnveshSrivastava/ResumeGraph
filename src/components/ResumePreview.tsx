@@ -35,6 +35,10 @@ interface ResumePreviewProps {
   headCommit: ApiCommitEntity;
   versions: ResumeVersion[];
   onFetchCommitSnapshot: (commitId: string, signal?: AbortSignal) => Promise<ApiCommitEntity>;
+  lockedCommitMode?: {
+    commit: ApiCommitEntity;
+    branchLabel: string;
+  };
 }
 
 const SafeExternalLink: React.FC<{ url?: string; label?: string; className?: string }> = ({
@@ -72,13 +76,19 @@ export const ResumePreview: React.FC<ResumePreviewProps> = ({
   headCommit,
   versions,
   onFetchCommitSnapshot,
+  lockedCommitMode,
 }) => {
+  const isLockedCommit = Boolean(lockedCommitMode);
   const [sourceType, setSourceType] = React.useState<'working_draft' | 'commit'>(
-    hasUncommittedChanges ? 'working_draft' : 'commit'
+    lockedCommitMode ? 'commit' : hasUncommittedChanges ? 'working_draft' : 'commit'
   );
-  const [selectedCommitId, setSelectedCommitId] = React.useState<string>(headCommit.id);
+  const [selectedCommitId, setSelectedCommitId] = React.useState<string>(
+    lockedCommitMode ? lockedCommitMode.commit.id : headCommit.id
+  );
   const [commitCache, setCommitCache] = React.useState<Record<string, ApiCommitEntity>>({
-    [headCommit.id]: headCommit,
+    [lockedCommitMode ? lockedCommitMode.commit.id : headCommit.id]: lockedCommitMode
+      ? lockedCommitMode.commit
+      : headCommit,
   });
   const [isLoadingCommit, setIsLoadingCommit] = React.useState(false);
   const [commitLoadError, setCommitLoadError] = React.useState<string | null>(null);
@@ -97,17 +107,25 @@ export const ResumePreview: React.FC<ResumePreviewProps> = ({
   const activeContextRef = React.useRef({ resumeId, headCommitId: headCommit.id });
   activeContextRef.current = { resumeId, headCommitId: headCommit.id };
 
-  // Reset commit cache and default target when switching resumes or branch HEADs
+  // Reset commit cache and default target when switching resumes, branch HEADs, or locked inspection target
   React.useEffect(() => {
+    if (lockedCommitMode) {
+      setSourceType('commit');
+      setCommitCache({ [lockedCommitMode.commit.id]: lockedCommitMode.commit });
+      setSelectedCommitId(lockedCommitMode.commit.id);
+      setCommitLoadError(null);
+      setExportError(null);
+      return;
+    }
     setCommitCache({ [headCommit.id]: headCommit });
     setSelectedCommitId(headCommit.id);
     setCommitLoadError(null);
     setExportError(null);
-  }, [resumeId, headCommit]);
+  }, [resumeId, headCommit, lockedCommitMode]);
 
   // Fetch immutable commit snapshot lazily when selecting an older historical commit
   React.useEffect(() => {
-    if (sourceType !== 'commit') return;
+    if (lockedCommitMode || sourceType !== 'commit') return;
     if (commitCache[selectedCommitId]) return;
 
     const controller = new AbortController();
@@ -141,23 +159,27 @@ export const ResumePreview: React.FC<ResumePreviewProps> = ({
     return () => controller.abort();
   }, [sourceType, selectedCommitId, commitCache, resumeId, onFetchCommitSnapshot]);
 
-  const activeCommitEntity = commitCache[selectedCommitId] ?? headCommit;
+  const effectiveSourceType = lockedCommitMode ? 'commit' : sourceType;
+  const effectiveBranchLabel = lockedCommitMode ? lockedCommitMode.branchLabel : branchName;
+  const activeCommitEntity = lockedCommitMode
+    ? lockedCommitMode.commit
+    : (commitCache[selectedCommitId] ?? headCommit);
   const activeCanonicalData: ApiResumeData = React.useMemo(() => {
-    if (sourceType === 'commit') {
+    if (effectiveSourceType === 'commit') {
       return activeCommitEntity.snapshot;
     }
     return toApiDraftSnapshotForAnalysis(draftResumeData);
-  }, [sourceType, activeCommitEntity, draftResumeData]);
+  }, [effectiveSourceType, activeCommitEntity, draftResumeData]);
 
   const jsonEnvelope = React.useMemo(
     () =>
       buildStructuredJsonExport({
         canonicalSnapshot: activeCanonicalData,
-        sourceType,
+        sourceType: effectiveSourceType,
         resumeId,
-        branchName,
-        ...(sourceType === 'commit' ? { commitId: activeCommitEntity.id } : {}),
-        ...(sourceType === 'working_draft'
+        branchName: effectiveBranchLabel,
+        ...(effectiveSourceType === 'commit' ? { commitId: activeCommitEntity.id } : {}),
+        ...(effectiveSourceType === 'working_draft'
           ? {
               draftBaseCommitId,
               hasUnknownDraftBase,
@@ -167,9 +189,9 @@ export const ResumePreview: React.FC<ResumePreviewProps> = ({
       }),
     [
       activeCanonicalData,
-      sourceType,
+      effectiveSourceType,
       resumeId,
-      branchName,
+      effectiveBranchLabel,
       activeCommitEntity.id,
       draftBaseCommitId,
       hasUnknownDraftBase,
@@ -182,8 +204,8 @@ export const ResumePreview: React.FC<ResumePreviewProps> = ({
     const previousTitle = document.title;
     const targetTitle = buildExportFilename({
       fullName: activeCanonicalData.personalInfo.fullName,
-      branchName,
-      sourceType,
+      branchName: effectiveBranchLabel,
+      sourceType: effectiveSourceType,
       commitId: activeCommitEntity.id,
     });
 
@@ -306,69 +328,82 @@ export const ResumePreview: React.FC<ResumePreviewProps> = ({
       {/* Top Toolbar (Hidden in print) */}
       <div className="no-print print:hidden bg-[#F4F1EA] border-b border-[#121212] px-4 md:px-8 py-3 space-y-2.5 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Source Selector: Working Draft vs Immutable Commit */}
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-sans text-[10px] font-bold uppercase tracking-[0.18em] text-[#121212]/70">
-              Source:
-            </span>
-            <div className="flex items-center bg-[#FAF8F5] border border-[#121212] p-0.5 shadow-[2px_2px_0px_0px_#121212]">
-              <button
-                type="button"
-                onClick={() => setSourceType('working_draft')}
-                className={`px-2.5 py-1 font-sans text-[10px] font-bold uppercase tracking-wider cursor-pointer ${
-                  sourceType === 'working_draft'
-                    ? 'bg-[#121212] text-[#F4F1EA]'
-                    : 'text-[#121212]/75 hover:text-[#121212]'
-                }`}
-              >
-                Working Draft{hasUncommittedChanges ? ' *' : ''}
-              </button>
-              <button
-                type="button"
-                onClick={() => setSourceType('commit')}
-                className={`px-2.5 py-1 font-sans text-[10px] font-bold uppercase tracking-wider cursor-pointer ${
-                  sourceType === 'commit'
-                    ? 'bg-[#121212] text-[#F4F1EA]'
-                    : 'text-[#121212]/75 hover:text-[#121212]'
-                }`}
-              >
-                Immutable Commit
-              </button>
-            </div>
-
-            {sourceType === 'commit' ? (
-              <div className="flex items-center gap-1.5">
-                <GitCommit className="w-3.5 h-3.5 text-[#121212]" />
-                <select
-                  aria-label="Select immutable commit snapshot to preview"
-                  value={selectedCommitId}
-                  onChange={(e) => setSelectedCommitId(e.target.value)}
-                  className="bg-[#FAF8F5] border border-[#121212] px-2 py-1 text-[11px] font-mono text-[#121212] max-w-[260px]"
-                >
-                  {versions.length > 0 ? (
-                    versions.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.id.slice(0, 8)} — {v.commitMessage.slice(0, 32)}
-                      </option>
-                    ))
-                  ) : (
-                    <option value={headCommit.id}>
-                      {headCommit.id.slice(0, 8)} — {headCommit.message.slice(0, 32)}
-                    </option>
-                  )}
-                </select>
-                {isLoadingCommit && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#121212]" />}
-              </div>
-            ) : (
-              <span className="font-mono text-[10px] px-2 py-1 border border-[#946B12] bg-[#FFFBEB] text-[#78350F]">
-                Uncommitted Draft (
-                {hasUnknownDraftBase
-                  ? 'Unknown Historical Base'
-                  : `base: ${(draftBaseCommitId ?? headCommit.id).slice(0, 8)}`}
-                )
+          {/* Source Selector: Locked Submitted Commit OR Working Draft vs Immutable Commit */}
+          {isLockedCommit && lockedCommitMode ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-[10px] font-bold uppercase px-2 py-1 bg-[#121212] text-[#F4F1EA] flex items-center gap-1.5">
+                <GitCommit className="w-3 h-3" />
+                <span>Immutable Submitted Snapshot</span>
               </span>
-            )}
-          </div>
+              <span className="font-mono text-[10px] px-2 py-1 border border-[#121212] bg-[#FAF8F5] text-[#121212]">
+                {lockedCommitMode.branchLabel} @ {lockedCommitMode.commit.id.slice(0, 8)} —{' '}
+                {lockedCommitMode.commit.message}
+              </span>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-sans text-[10px] font-bold uppercase tracking-[0.18em] text-[#121212]/70">
+                Source:
+              </span>
+              <div className="flex items-center bg-[#FAF8F5] border border-[#121212] p-0.5 shadow-[2px_2px_0px_0px_#121212]">
+                <button
+                  type="button"
+                  onClick={() => setSourceType('working_draft')}
+                  className={`px-2.5 py-1 font-sans text-[10px] font-bold uppercase tracking-wider cursor-pointer ${
+                    sourceType === 'working_draft'
+                      ? 'bg-[#121212] text-[#F4F1EA]'
+                      : 'text-[#121212]/75 hover:text-[#121212]'
+                  }`}
+                >
+                  Working Draft{hasUncommittedChanges ? ' *' : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSourceType('commit')}
+                  className={`px-2.5 py-1 font-sans text-[10px] font-bold uppercase tracking-wider cursor-pointer ${
+                    sourceType === 'commit'
+                      ? 'bg-[#121212] text-[#F4F1EA]'
+                      : 'text-[#121212]/75 hover:text-[#121212]'
+                  }`}
+                >
+                  Immutable Commit
+                </button>
+              </div>
+
+              {sourceType === 'commit' ? (
+                <div className="flex items-center gap-1.5">
+                  <GitCommit className="w-3.5 h-3.5 text-[#121212]" />
+                  <select
+                    aria-label="Select immutable commit snapshot to preview"
+                    value={selectedCommitId}
+                    onChange={(e) => setSelectedCommitId(e.target.value)}
+                    className="bg-[#FAF8F5] border border-[#121212] px-2 py-1 text-[11px] font-mono text-[#121212] max-w-[260px]"
+                  >
+                    {versions.length > 0 ? (
+                      versions.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.id.slice(0, 8)} — {v.commitMessage.slice(0, 32)}
+                        </option>
+                      ))
+                    ) : (
+                      <option value={headCommit.id}>
+                        {headCommit.id.slice(0, 8)} — {headCommit.message.slice(0, 32)}
+                      </option>
+                    )}
+                  </select>
+                  {isLoadingCommit && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#121212]" />}
+                </div>
+              ) : (
+                <span className="font-mono text-[10px] px-2 py-1 border border-[#946B12] bg-[#FFFBEB] text-[#78350F]">
+                  Uncommitted Draft (
+                  {hasUnknownDraftBase
+                    ? 'Unknown Historical Base'
+                    : `base: ${(draftBaseCommitId ?? headCommit.id).slice(0, 8)}`}
+                  )
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Export Actions */}
           <div className="flex flex-wrap items-center gap-2">
@@ -1132,9 +1167,9 @@ export const ResumePreview: React.FC<ResumePreviewProps> = ({
               <div className="mt-8 pt-2 border-t border-[#121212] flex items-center justify-between text-[9px] text-[#121212]/60 font-mono">
                 <span>ResumeFlow Semantic Document</span>
                 <span>
-                  {sourceType === 'commit'
-                    ? `Track: ${branchName} • Commit: ${activeCommitEntity.id.slice(0, 8)}`
-                    : `Track: ${branchName} • Working Draft (${
+                  {effectiveSourceType === 'commit'
+                    ? `Track: ${effectiveBranchLabel} • Commit: ${activeCommitEntity.id.slice(0, 8)}`
+                    : `Track: ${effectiveBranchLabel} • Working Draft (${
                         hasUnknownDraftBase
                           ? 'Unknown Base'
                           : `base ${(draftBaseCommitId ?? headCommit.id).slice(0, 8)}`

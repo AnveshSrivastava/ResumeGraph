@@ -247,6 +247,14 @@ export function createApiClient(config: ApiClientConfig = {}) {
       return executeRequest<T>(path, { ...options, method: 'POST', body }, false);
     },
 
+    patch<T>(
+      path: string,
+      body?: unknown,
+      options?: Omit<ApiRequestOptions, 'method' | 'body'>
+    ): Promise<T> {
+      return executeRequest<T>(path, { ...options, method: 'PATCH', body }, false);
+    },
+
     del<T>(path: string, options?: Omit<ApiRequestOptions, 'method' | 'body'>): Promise<T> {
       return executeRequest<T>(path, { ...options, method: 'DELETE' }, false);
     },

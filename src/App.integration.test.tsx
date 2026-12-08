@@ -1814,4 +1814,190 @@ describe('Protected App Integration Workflow', () => {
       (document.getElementById('resume-summary-textarea') as HTMLTextAreaElement).value
     ).toBe('Unsaved local draft edit MUST survive!');
   });
+
+  it('Phase 8: mounts ApplicationTracker, keeps Analytics placeholder untouched, inspects submitted commit without mutating draft, and isolates resume switching', async () => {
+    const resumeA = makeGraph(
+      'app-user-1',
+      '11111111-1111-4111-8111-111111111111',
+      'br-a',
+      'Resume A',
+      'ORIGINAL SUBMITTED C1 SUMMARY ONLY'
+    );
+    const c1Commit: ApiCommitEntity = {
+      ...resumeA.headCommit,
+      id: 'aaaa1111-1111-4111-8111-111111111111',
+      message: 'Historical C1 Snapshot',
+      snapshot: {
+        ...resumeA.headCommit.snapshot,
+        summary: 'ORIGINAL SUBMITTED C1 SUMMARY ONLY',
+      },
+    };
+    const c2HeadCommit: ApiCommitEntity = {
+      ...resumeA.headCommit,
+      id: 'aaaa2222-2222-4111-8111-111111111111',
+      parentCommitIds: [c1Commit.id],
+      message: 'Newer C2 Head',
+      snapshot: {
+        ...resumeA.headCommit.snapshot,
+        summary: 'NEWER HEAD C2 SUMMARY',
+      },
+    };
+    resumeA.headCommit = c2HeadCommit;
+    resumeA.activeBranch.headCommitId = c2HeadCommit.id;
+    resumeA.branches[0].headCommitId = c2HeadCommit.id;
+
+    const resumeB = makeGraph(
+      'app-user-1',
+      '22222222-2222-4222-8222-222222222222',
+      'br-b',
+      'Resume B',
+      'Resume B Summary'
+    );
+
+    vi.spyOn(authApi, 'me').mockResolvedValue({
+      user: {
+        id: 'app-user-1',
+        email: 'tracker@example.com',
+        fullName: 'Ada Tracker',
+        createdAt: '2026-03-01T00:00:00Z',
+      },
+      csrfToken: 'csrf-tracker',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+
+    vi.spyOn(resumeApi, 'listResumes').mockResolvedValue([resumeA.resume, resumeB.resume]);
+    vi.spyOn(resumeApi, 'getResume').mockImplementation(async (id) =>
+      id === resumeB.resume.id ? resumeB : resumeA
+    );
+    vi.spyOn(resumeApi, 'getHistory').mockImplementation(async (id) => ({
+      resume: id === resumeB.resume.id ? resumeB.resume : resumeA.resume,
+      branches: id === resumeB.resume.id ? resumeB.branches : resumeA.branches,
+      commits:
+        id === resumeB.resume.id
+          ? [
+              {
+                id: resumeB.headCommit.id,
+                resumeId: resumeB.resume.id,
+                branchId: resumeB.activeBranch.id,
+                parentCommitIds: [],
+                message: resumeB.headCommit.message,
+                category: 'initial',
+                schemaVersion: 2,
+                entityCounts: { experience: 0, projects: 0, skills: 0, education: 0 },
+                createdAt: resumeB.headCommit.createdAt,
+              },
+            ]
+          : [
+              {
+                id: c1Commit.id,
+                resumeId: resumeA.resume.id,
+                branchId: resumeA.activeBranch.id,
+                parentCommitIds: [],
+                message: c1Commit.message,
+                category: 'initial',
+                schemaVersion: 2,
+                entityCounts: { experience: 0, projects: 0, skills: 0, education: 0 },
+                createdAt: c1Commit.createdAt,
+              },
+              {
+                id: c2HeadCommit.id,
+                resumeId: resumeA.resume.id,
+                branchId: resumeA.activeBranch.id,
+                parentCommitIds: [c1Commit.id],
+                message: c2HeadCommit.message,
+                category: 'feat',
+                schemaVersion: 2,
+                entityCounts: { experience: 0, projects: 0, skills: 0, education: 0 },
+                createdAt: c2HeadCommit.createdAt,
+              },
+            ],
+      rootCommitId: id === resumeB.resume.id ? resumeB.headCommit.id : c1Commit.id,
+    }));
+
+    const submittedAppForA = {
+      id: 'app-a-1',
+      resumeId: resumeA.resume.id,
+      company: 'Stripe',
+      jobTitle: 'Staff Engineer',
+      location: 'Remote',
+      salaryRange: null,
+      jobUrl: null,
+      notes: '',
+      status: 'applied' as const,
+      branchId: resumeA.activeBranch.id,
+      submittedBranchName: 'main',
+      branchDisplayName: 'Main',
+      isBranchDetached: false,
+      commitId: c1Commit.id,
+      commitMessage: c1Commit.message,
+      commitCategory: 'initial',
+      commitCreatedAt: c1Commit.createdAt,
+      jdAnalysisId: null,
+      jdAlignmentScoreSnapshot: null,
+      jdEvaluatedSnapshotHash: null,
+      jdAnalysisAlgorithmVersion: null,
+      jdAnalyzedAt: null,
+      jdLinkedAt: null,
+      jdLinkedContext: null,
+      isJdAnalysisDeleted: false,
+      appliedDate: '2026-03-05',
+      submittedAt: '2026-03-05T10:00:00Z',
+      hasSubmitted: true,
+      version: 1,
+      createdAt: '2026-03-05T10:00:00Z',
+      updatedAt: '2026-03-05T10:00:00Z',
+    };
+
+    vi.spyOn(resumeApi, 'listApplications').mockImplementation(async (id) =>
+      id === resumeA.resume.id ? [submittedAppForA] : []
+    );
+    vi.spyOn(resumeApi, 'getCommit').mockResolvedValue(c1Commit);
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    );
+    await waitFor(() => expect(screen.getByText(/PostgreSQL Record:/i)).toBeInTheDocument());
+
+    // Make an uncommitted local draft edit BEFORE inspecting submitted resume
+    fireEvent.click(screen.getByRole('button', { name: /Executive Summary/i }));
+    const summaryInput = document.getElementById('resume-summary-textarea') as HTMLTextAreaElement;
+    fireEvent.change(summaryInput, { target: { value: 'UNSAVED WORKSPACE DRAFT MUST SURVIVE' } });
+
+    // Switch to Applications tab -> renders live ApplicationTracker with Stripe app
+    fireEvent.click(screen.getByRole('button', { name: /Applications/i }));
+    await waitFor(() => expect(screen.getByText(/Application Pipeline Ledger/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Stripe')).toBeInTheDocument());
+
+    // Inspect Submitted Resume -> renders exact historical C1 snapshot inside SubmittedResumeModal
+    fireEvent.click(screen.getByRole('button', { name: /Inspect Submitted Resume/i }));
+    await waitFor(() =>
+      expect(screen.getByText(/Submitted Resume Inspection — Stripe/i)).toBeInTheDocument()
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/ORIGINAL SUBMITTED C1 SUMMARY ONLY/i)).toBeInTheDocument()
+    );
+    expect(screen.queryByText(/UNSAVED WORKSPACE DRAFT MUST SURVIVE/i)).toBeNull();
+
+    // Close inspection modal and return to Editor -> uncommitted draft is STILL intact
+    fireEvent.click(screen.getByRole('button', { name: /Close Inspection/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Editor$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Executive Summary/i }));
+    expect(
+      (document.getElementById('resume-summary-textarea') as HTMLTextAreaElement).value
+    ).toBe('UNSAVED WORKSPACE DRAFT MUST SURVIVE');
+
+    // Verify Analytics tab still renders deferred roadmap placeholder untouched
+    fireEvent.click(screen.getByRole('button', { name: /Analytics/i }));
+    expect(screen.getByText(/Trajectory Analytics/i)).toBeInTheDocument();
+    expect(screen.getByText(/scheduled for a future milestone/i)).toBeInTheDocument();
+
+    // Switch back to Applications and then switch to Resume B -> Stripe from Resume A must vanish
+    fireEvent.click(screen.getByRole('button', { name: /Applications/i }));
+    await waitFor(() => expect(screen.getByText('Stripe')).toBeInTheDocument());
+    fireEvent.click(screen.getByTitle(/Switch active PostgreSQL resume/i));
+    fireEvent.click(screen.getByText('Resume B'));
+    await waitFor(() => expect(screen.queryByText('Stripe')).toBeNull());
+  });
 });

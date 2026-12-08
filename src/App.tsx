@@ -11,6 +11,8 @@ import { SemanticDiffViewer } from './components/SemanticDiffViewer';
 import { SemanticMergeModal } from './components/SemanticMergeModal';
 import { DraftRecoveryModal } from './components/DraftRecoveryModal';
 import { JdOptimizerModal } from './components/JdOptimizerModal';
+import { ApplicationTracker } from './components/ApplicationTracker';
+import { SubmittedResumeModal } from './components/SubmittedResumeModal';
 import {
   ImportReviewModal,
   type ImportReviewModalState,
@@ -42,14 +44,20 @@ import {
 import type { MilestoneId } from './config/milestone';
 import type {
   ApiCommitEntity,
+  ApiCompatibleJdAnalysis,
+  ApiCreateApplicationRequest,
   ApiCreateResumeRequest,
   ApiDraftRecoveryPreviewResult,
+  ApiJobApplicationDetail,
+  ApiJobApplicationSummary,
   ApiMergePreviewResult,
   ApiMergeResolution,
   ApiResumeData,
   ApiResumeHistoryGraph,
   ApiResumeSummary,
   ApiResumeWithGraph,
+  ApiTransitionApplicationRequest,
+  ApiUpdateApplicationRequest,
 } from './types/api';
 import type { ResumeBranch, ResumeData, ResumeVersion, SemanticDiffResult } from './types/resume';
 
@@ -143,6 +151,54 @@ export default function App() {
     status: 'closed',
   });
   const importAbortRef = React.useRef<AbortController | null>(null);
+
+  // Phase 8: Application Pipeline Ledger state (isolated per active resume)
+  const [applications, setApplications] = useState<ApiJobApplicationSummary[]>([]);
+  const [isLoadingApplications, setIsLoadingApplications] = useState(false);
+  const [applicationsError, setApplicationsError] = useState<string | null>(null);
+  const [inspectedSubmission, setInspectedSubmission] =
+    useState<ApiJobApplicationSummary | null>(null);
+  const activeResumeIdRef = React.useRef<string | null>(null);
+  activeResumeIdRef.current = activeGraph?.resume.id ?? null;
+
+  const loadApplicationsForResume = useCallback(
+    async (targetResumeId: string, signal?: AbortSignal) => {
+      setIsLoadingApplications(true);
+      setApplicationsError(null);
+      try {
+        const list = await resumeApi.listApplications(targetResumeId, { signal });
+        if (signal?.aborted || activeResumeIdRef.current !== targetResumeId) return;
+        setApplications(list);
+      } catch (err) {
+        if (signal?.aborted || activeResumeIdRef.current !== targetResumeId) return;
+        setApplicationsError(
+          err instanceof Error ? err.message : 'Failed to load job applications.'
+        );
+      } finally {
+        if (!signal?.aborted && activeResumeIdRef.current === targetResumeId) {
+          setIsLoadingApplications(false);
+        }
+      }
+    },
+    []
+  );
+
+  // Clear tracker state on resume switch and reload when viewing tracker
+  const activeResumeIdValue = activeGraph?.resume.id ?? null;
+  useEffect(() => {
+    setApplications([]);
+    setApplicationsError(null);
+    setInspectedSubmission(null);
+    setIsLoadingApplications(false);
+
+    if (!activeResumeIdValue || activeView !== 'tracker') {
+      return;
+    }
+
+    const controller = new AbortController();
+    void loadApplicationsForResume(activeResumeIdValue, controller.signal);
+    return () => controller.abort();
+  }, [activeResumeIdValue, activeView, loadApplicationsForResume]);
 
   const applyGraphToWorkspace = useCallback(
     (
@@ -1463,7 +1519,11 @@ export default function App() {
       )}
 
       {/* Main View Container */}
-      <main className="flex-1 flex flex-col overflow-hidden print-flow-root">
+      <main
+        className={`flex-1 flex flex-col overflow-hidden print-flow-root ${
+          inspectedSubmission ? 'no-print print:hidden' : ''
+        }`}
+      >
         {activeView === 'editor' && (
           <ResumeEditor
             resumeData={draftResume}
@@ -1501,14 +1561,109 @@ export default function App() {
           />
         )}
 
-        {(activeView === 'tracker' || activeView === 'analytics') && (
+        {activeView === 'tracker' && (
+          <ApplicationTracker
+            resumeId={activeGraph.resume.id}
+            branches={branches}
+            versions={versions}
+            activeBranchId={currentBranch.id}
+            activeHeadCommitId={currentVersion.id}
+            hasUncommittedChanges={hasUncommittedChanges}
+            hasUnknownDraftBase={hasUnknownDraftBase}
+            applications={applications}
+            isLoadingList={isLoadingApplications}
+            listError={applicationsError}
+            onRefreshList={async () => {
+              await loadApplicationsForResume(activeGraph.resume.id);
+            }}
+            onLoadApplicationDetail={async (appId, signal): Promise<ApiJobApplicationDetail> =>
+              resumeApi.getApplication(activeGraph.resume.id, appId, { signal })
+            }
+            onFetchCompatibleAnalyses={async (
+              commitId,
+              signal
+            ): Promise<ApiCompatibleJdAnalysis[]> =>
+              resumeApi.listCompatibleAnalysesForCommit(activeGraph.resume.id, commitId, {
+                signal,
+              })
+            }
+            onCreateApplication={async (
+              request: ApiCreateApplicationRequest,
+              idempotencyKey: string
+            ): Promise<ApiJobApplicationDetail> => {
+              const targetResumeId = activeGraph.resume.id;
+              const created = await resumeApi.createApplication(targetResumeId, request, {
+                idempotencyKey,
+              });
+              if (activeResumeIdRef.current === targetResumeId) {
+                setApplications((prev) => [
+                  created,
+                  ...prev.filter((item) => item.id !== created.id),
+                ]);
+              }
+              return created;
+            }}
+            onUpdateApplication={async (
+              applicationId: string,
+              request: ApiUpdateApplicationRequest
+            ): Promise<ApiJobApplicationDetail> => {
+              const targetResumeId = activeGraph.resume.id;
+              const updated = await resumeApi.updateApplication(
+                targetResumeId,
+                applicationId,
+                request
+              );
+              if (activeResumeIdRef.current === targetResumeId) {
+                setApplications((prev) =>
+                  prev.map((item) => (item.id === updated.id ? updated : item))
+                );
+              }
+              return updated;
+            }}
+            onTransitionApplication={async (
+              applicationId: string,
+              request: ApiTransitionApplicationRequest
+            ): Promise<ApiJobApplicationDetail> => {
+              const targetResumeId = activeGraph.resume.id;
+              const updated = await resumeApi.transitionApplication(
+                targetResumeId,
+                applicationId,
+                request
+              );
+              if (activeResumeIdRef.current === targetResumeId) {
+                setApplications((prev) =>
+                  prev.map((item) => (item.id === updated.id ? updated : item))
+                );
+              }
+              return updated;
+            }}
+            onDeleteApplication={async (applicationId: string, expectedVersion: number) => {
+              const targetResumeId = activeGraph.resume.id;
+              await resumeApi.deleteApplication(targetResumeId, applicationId, expectedVersion);
+              if (activeResumeIdRef.current === targetResumeId) {
+                setApplications((prev) => prev.filter((item) => item.id !== applicationId));
+                setInspectedSubmission((prev) =>
+                  prev?.id === applicationId ? null : prev
+                );
+              }
+            }}
+            onInspectSubmittedResume={(app) => {
+              setInspectedSubmission(app);
+            }}
+            onRequestCommitDraftFirst={() => {
+              openCommitModal('feat');
+            }}
+          />
+        )}
+
+        {activeView === 'analytics' && (
           <div className="flex-1 flex items-center justify-center p-8">
             <div className="bg-[#FAF8F5] border border-[#121212] shadow-[6px_6px_0px_0px_#121212] max-w-lg p-6 space-y-3 text-center">
               <span className="font-mono text-[10px] uppercase tracking-[0.2em] px-2 py-0.5 bg-[#121212] text-[#F4F1EA]">
                 Roadmap Module
               </span>
               <h3 className="font-serif-display text-2xl font-bold italic text-[#121212]">
-                {activeView === 'tracker' ? 'Application Tracker' : 'Trajectory Analytics'}
+                Trajectory Analytics
               </h3>
               <p className="font-editorial-body text-sm text-[#121212]/75 italic">
                 This tracking module is scheduled for a future milestone. Use Editor, Preview, and
@@ -1735,6 +1890,18 @@ export default function App() {
         onRetryStructuring={handleRetryImportStructuring}
         onConfirmImport={handleConfirmImportReview}
       />
+
+      {inspectedSubmission && (
+        <SubmittedResumeModal
+          resumeId={activeGraph.resume.id}
+          application={inspectedSubmission}
+          fallbackDraftData={draftResume}
+          onFetchCommitSnapshot={async (commitId, signal): Promise<ApiCommitEntity> =>
+            resumeApi.getCommit(activeGraph.resume.id, commitId, { signal })
+          }
+          onClose={() => setInspectedSubmission(null)}
+        />
+      )}
     </div>
   );
 }

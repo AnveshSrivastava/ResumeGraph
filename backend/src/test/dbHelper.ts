@@ -14,6 +14,6 @@ export function createTestDb() {
 
 export async function cleanTestDatabase(pool: pg.Pool): Promise<void> {
   await pool.query(
-    'TRUNCATE TABLE resume_creation_idempotency, jd_analyses, commit_parents, commits, branches, resumes, sessions, users RESTART IDENTITY CASCADE;'
+    'TRUNCATE TABLE application_creation_idempotency, application_events, job_applications, resume_creation_idempotency, jd_analyses, commit_parents, commits, branches, resumes, sessions, users RESTART IDENTITY CASCADE;'
   );
 }
