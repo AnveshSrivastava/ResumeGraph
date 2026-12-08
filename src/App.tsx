@@ -1,31 +1,13 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import confetti from 'canvas-confetti';
-import { AlertCircle, CheckCircle2, Clock, GitBranch, GitCommit, GitMerge, Loader2, RotateCcw, Save } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { AlertCircle, CheckCircle2, Clock, GitBranch, GitCommit, GitMerge, Loader2, LogOut, RotateCcw, Save, ShieldOff } from 'lucide-react';
 import { Header } from './components/Header';
 import { ResumeEditor } from './components/ResumeEditor';
 import { ResumePreview } from './components/ResumePreview';
-import { CommitModal } from './components/CommitModal';
-import { BranchManagerModal } from './components/BranchManagerModal';
-import { VersionTreeModal } from './components/VersionTreeModal';
-import { SemanticDiffViewer } from './components/SemanticDiffViewer';
-import { SemanticMergeModal } from './components/SemanticMergeModal';
-import { DraftRecoveryModal } from './components/DraftRecoveryModal';
-import { JdOptimizerModal } from './components/JdOptimizerModal';
-import { ApplicationTracker } from './components/ApplicationTracker';
-import { SubmittedResumeModal } from './components/SubmittedResumeModal';
-import { AnalyticsDashboard } from './components/AnalyticsDashboard';
-import {
-  ImportReviewModal,
-  type ImportReviewModalState,
-} from './components/ImportReviewModal';
-import { ResearchInsightsModal } from './components/ResearchInsightsModal';
-import { OnboardingModal } from './components/OnboardingModal';
 import { LandingPage } from './components/LandingPage';
-import { OnboardingWizard } from './components/OnboardingWizard';
 import { RobotCompanion } from './components/RobotCompanion';
-import { MilestoneInfoModal } from './components/MilestoneInfoModal';
 import { AuthModal } from './components/AuthModal';
 import { useAuth } from './context/AuthContext';
+import { useAccessibleModal } from './hooks/useAccessibleModal';
 import { resumeApi } from './services/resumeApi';
 import { ApiError } from './services/apiClient';
 import {
@@ -39,10 +21,55 @@ import {
 } from './utils/resumeAdapter';
 import {
   clearUnsavedDraft,
+  hasAnyUserDrafts,
   loadUnsavedDraft,
   saveUnsavedDraft,
 } from './utils/draftStorage';
-import type { MilestoneId } from './config/milestone';
+import type { ImportReviewModalState } from './components/ImportReviewModal';
+
+const CommitModal = lazy(() =>
+  import('./components/CommitModal').then((m) => ({ default: m.CommitModal }))
+);
+const BranchManagerModal = lazy(() =>
+  import('./components/BranchManagerModal').then((m) => ({ default: m.BranchManagerModal }))
+);
+const VersionTreeModal = lazy(() =>
+  import('./components/VersionTreeModal').then((m) => ({ default: m.VersionTreeModal }))
+);
+const SemanticDiffViewer = lazy(() =>
+  import('./components/SemanticDiffViewer').then((m) => ({ default: m.SemanticDiffViewer }))
+);
+const SemanticMergeModal = lazy(() =>
+  import('./components/SemanticMergeModal').then((m) => ({ default: m.SemanticMergeModal }))
+);
+const DraftRecoveryModal = lazy(() =>
+  import('./components/DraftRecoveryModal').then((m) => ({ default: m.DraftRecoveryModal }))
+);
+const JdOptimizerModal = lazy(() =>
+  import('./components/JdOptimizerModal').then((m) => ({ default: m.JdOptimizerModal }))
+);
+const ApplicationTracker = lazy(() =>
+  import('./components/ApplicationTracker').then((m) => ({ default: m.ApplicationTracker }))
+);
+const SubmittedResumeModal = lazy(() =>
+  import('./components/SubmittedResumeModal').then((m) => ({ default: m.SubmittedResumeModal }))
+);
+const AnalyticsDashboard = lazy(() =>
+  import('./components/AnalyticsDashboard').then((m) => ({ default: m.AnalyticsDashboard }))
+);
+const ImportReviewModal = lazy(() =>
+  import('./components/ImportReviewModal').then((m) => ({ default: m.ImportReviewModal }))
+);
+const OnboardingWizard = lazy(() =>
+  import('./components/OnboardingWizard').then((m) => ({ default: m.OnboardingWizard }))
+);
+
+const WorkspaceLazyFallback: React.FC<{ label?: string }> = ({ label = 'Loading module...' }) => (
+  <div className="flex items-center justify-center p-8 text-xs font-mono text-[#121212]/70">
+    <Loader2 className="w-4 h-4 animate-spin mr-2" />
+    <span>{label}</span>
+  </div>
+);
 import type {
   ApiCommitEntity,
   ApiCompatibleJdAnalysis,
@@ -90,7 +117,7 @@ function savePreferredBranchId(userId: string, resumeId: string, branchId: strin
 }
 
 export default function App() {
-  const { status: authStatus, user, authNotice, logout, logoutAll } = useAuth();
+  const { status: authStatus, user, authNotice, clearNotice, logout, logoutAll } = useAuth();
 
   // Protected View State: 'landing' | 'onboarding' | 'workspace'
   const [appMode, setAppMode] = useState<'landing' | 'onboarding' | 'workspace'>('landing');
@@ -120,13 +147,13 @@ export default function App() {
   const [isMutating, setIsMutating] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [workspaceStatusMsg, setWorkspaceStatusMsg] = useState<string | null>(null);
+  const [draftStorageWarning, setDraftStorageWarning] = useState<string | null>(null);
+  const [logoutConfirmMode, setLogoutConfirmMode] = useState<'single' | 'all' | null>(null);
+  const saveAsNewModalRef = React.useRef<HTMLFormElement | null>(null);
+  const logoutModalRef = React.useRef<HTMLDivElement | null>(null);
 
   // Version Control & UI Modals
-  const [milestone, setMilestone] = useState<MilestoneId>('showcase-1');
-  const [isMilestoneModalOpen, setIsMilestoneModalOpen] = useState(false);
   const [isJdModalOpen, setIsJdModalOpen] = useState(false);
-  const [isResearchModalOpen, setIsResearchModalOpen] = useState(false);
-  const [isOnboardingGuideOpen, setIsOnboardingGuideOpen] = useState(false);
   const [isSaveAsNewModalOpen, setIsSaveAsNewModalOpen] = useState(false);
   const [newResumeTitle, setNewResumeTitle] = useState('');
 
@@ -442,23 +469,28 @@ export default function App() {
   // must NEVER have the current HEAD stamped as their historical base.
   useEffect(() => {
     if (authStatus !== 'authenticated' || !user || !activeGraph || !draftResume || !savedResumeData) {
+      setDraftStorageWarning(null);
       return;
     }
     const branchIdForDraft = getDraftBranchId(activeGraph);
     if (JSON.stringify(draftResume) !== JSON.stringify(savedResumeData)) {
-      if (hasUnknownDraftBase) {
-        saveUnsavedDraft(user.id, activeGraph.resume.id, branchIdForDraft, draftResume, {
-          preserveExistingBase: true,
-        });
+      const saveResult = hasUnknownDraftBase
+        ? saveUnsavedDraft(user.id, activeGraph.resume.id, branchIdForDraft, draftResume, {
+            preserveExistingBase: true,
+          })
+        : saveUnsavedDraft(user.id, activeGraph.resume.id, branchIdForDraft, draftResume, {
+            baseCommitId: draftBaseCommitId ?? activeGraph.headCommit.id,
+            baseSnapshot: draftBaseSnapshot ?? activeGraph.headCommit.snapshot,
+            preserveExistingBase: true,
+          });
+      if (!saveResult.saved && saveResult.message) {
+        setDraftStorageWarning(saveResult.message);
       } else {
-        saveUnsavedDraft(user.id, activeGraph.resume.id, branchIdForDraft, draftResume, {
-          baseCommitId: draftBaseCommitId ?? activeGraph.headCommit.id,
-          baseSnapshot: draftBaseSnapshot ?? activeGraph.headCommit.snapshot,
-          preserveExistingBase: true,
-        });
+        setDraftStorageWarning(null);
       }
     } else {
       clearUnsavedDraft(user.id, activeGraph.resume.id, branchIdForDraft);
+      setDraftStorageWarning(null);
     }
   }, [
     authStatus,
@@ -1005,7 +1037,8 @@ export default function App() {
     setWorkspaceStatusMsg(`Created "${createdGraph.resume.title}" in PostgreSQL.`);
 
     try {
-      confetti({
+      const confettiMod = await import('canvas-confetti');
+      confettiMod.default({
         particleCount: 60,
         spread: 70,
         origin: { y: 0.6 },
@@ -1209,6 +1242,38 @@ export default function App() {
     setIsAuthModalOpen(true);
   };
 
+  const handleRequestLogout = useCallback(
+    (mode: 'single' | 'all') => {
+      if (!user) return;
+      if (hasUncommittedChanges || hasAnyUserDrafts(user.id)) {
+        setLogoutConfirmMode(mode);
+        return;
+      }
+      if (mode === 'all') {
+        void logoutAll({ clearLocalDrafts: false });
+      } else {
+        void logout({ clearLocalDrafts: false });
+      }
+    },
+    [hasUncommittedChanges, logout, logoutAll, user]
+  );
+
+  const handleConfirmLogout = useCallback(
+    (clearLocalDrafts: boolean) => {
+      const mode = logoutConfirmMode;
+      setLogoutConfirmMode(null);
+      if (mode === 'all') {
+        void logoutAll({ clearLocalDrafts });
+      } else if (mode === 'single') {
+        void logout({ clearLocalDrafts });
+      }
+    },
+    [logout, logoutAll, logoutConfirmMode]
+  );
+
+  useAccessibleModal(isSaveAsNewModalOpen, () => setIsSaveAsNewModalOpen(false), saveAsNewModalRef);
+  useAccessibleModal(logoutConfirmMode !== null, () => setLogoutConfirmMode(null), logoutModalRef);
+
   // 1. Loading Screen while restoring session via GET /api/auth/me
   if (authStatus === 'loading' || (authStatus === 'authenticated' && isLoadingWorkspace && !activeGraph && appMode !== 'onboarding')) {
     return (
@@ -1223,19 +1288,57 @@ export default function App() {
     );
   }
 
+  // 1b. Authenticated Workspace Load Failure (e.g. backend temporarily unreachable at boot)
+  if (authStatus === 'authenticated' && user && !activeGraph && appMode === 'landing' && workspaceError) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#F4F1EA] text-[#121212] p-6">
+        <div
+          role="alert"
+          className="max-w-md w-full bg-[#FAF8F5] border-2 border-[#121212] shadow-[8px_8px_0px_0px_#121212] p-6 space-y-4"
+        >
+          <div className="flex items-center gap-2.5 text-[#991B1B]">
+            <AlertCircle className="w-5 h-5 shrink-0" />
+            <h2 className="font-serif-display text-xl font-bold italic">
+              Unable to Connect to Workspace
+            </h2>
+          </div>
+          <p className="text-xs text-[#121212]/80 leading-relaxed">
+            {workspaceError} Any unsaved local edits cached in this browser remain intact.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => void logout({ clearLocalDrafts: false })}
+              className="px-3.5 py-2 bg-[#FAF8F5] hover:bg-[#EAE6DC] border border-[#121212] text-xs font-sans font-bold uppercase tracking-wider cursor-pointer"
+            >
+              Sign Out (Keep Drafts)
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadAuthenticatedWorkspace(user.id)}
+              className="px-4 py-2 bg-[#121212] hover:bg-[#2A2A2A] text-[#F4F1EA] border border-[#121212] text-xs font-sans font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Retry</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // 2. Unauthenticated View (Protected Guard: landing + AuthModal ONLY)
   if (authStatus !== 'authenticated' || !user || appMode === 'landing') {
     return (
       <div className="min-h-screen flex flex-col bg-[#F4F1EA] text-[#121212]">
         <LandingPage
           isAuthenticated={authStatus === 'authenticated'}
+          authNotice={authNotice}
+          onDismissNotice={clearNotice}
           onReturnToWorkspace={() =>
             setAppMode(activeGraph ? 'workspace' : 'onboarding')
           }
           onOpenAuth={openAuthModal}
-          onOpenResearch={() => setIsResearchModalOpen(true)}
-          milestone={milestone}
-          onOpenMilestoneInfo={() => setIsMilestoneModalOpen(true)}
         />
 
         {authStatus !== 'authenticated' && (
@@ -1256,25 +1359,15 @@ export default function App() {
           }
         />
 
-        <ResearchInsightsModal
-          isOpen={isResearchModalOpen}
-          onClose={() => setIsResearchModalOpen(false)}
-        />
-
-        <MilestoneInfoModal
-          isOpen={isMilestoneModalOpen}
-          onClose={() => setIsMilestoneModalOpen(false)}
-          currentMilestone={milestone}
-          onSelectMilestone={setMilestone}
-        />
-
-        <ImportReviewModal
-          state={importReviewState}
-          isSubmitting={isMutating}
-          onClose={handleCancelImportReview}
-          onRetryStructuring={handleRetryImportStructuring}
-          onConfirmImport={handleConfirmImportReview}
-        />
+        <Suspense fallback={null}>
+          <ImportReviewModal
+            state={importReviewState}
+            isSubmitting={isMutating}
+            onClose={handleCancelImportReview}
+            onRetryStructuring={handleRetryImportStructuring}
+            onConfirmImport={handleConfirmImportReview}
+          />
+        </Suspense>
       </div>
     );
   }
@@ -1299,36 +1392,28 @@ export default function App() {
           </div>
         )}
 
-        <OnboardingWizard
-          initialFullName={user.fullName}
-          initialEmail={user.email}
-          canCancel={resumeList.length > 0 && Boolean(activeGraph)}
-          onComplete={handleCompleteOnboardingWizard}
-          onImportFile={handleImportResumeFile}
-          onCancel={() => {
-            if (activeGraph) setAppMode('workspace');
-          }}
-        />
+        <Suspense fallback={<WorkspaceLazyFallback label="Loading setup wizard..." />}>
+          <OnboardingWizard
+            initialFullName={user.fullName}
+            initialEmail={user.email}
+            canCancel={resumeList.length > 0 && Boolean(activeGraph)}
+            onComplete={handleCompleteOnboardingWizard}
+            onImportFile={handleImportResumeFile}
+            onCancel={() => {
+              if (activeGraph) setAppMode('workspace');
+            }}
+          />
+        </Suspense>
 
-        <ResearchInsightsModal
-          isOpen={isResearchModalOpen}
-          onClose={() => setIsResearchModalOpen(false)}
-        />
-
-        <MilestoneInfoModal
-          isOpen={isMilestoneModalOpen}
-          onClose={() => setIsMilestoneModalOpen(false)}
-          currentMilestone={milestone}
-          onSelectMilestone={setMilestone}
-        />
-
-        <ImportReviewModal
-          state={importReviewState}
-          isSubmitting={isMutating}
-          onClose={handleCancelImportReview}
-          onRetryStructuring={handleRetryImportStructuring}
-          onConfirmImport={handleConfirmImportReview}
-        />
+        <Suspense fallback={null}>
+          <ImportReviewModal
+            state={importReviewState}
+            isSubmitting={isMutating}
+            onClose={handleCancelImportReview}
+            onRetryStructuring={handleRetryImportStructuring}
+            onConfirmImport={handleConfirmImportReview}
+          />
+        </Suspense>
       </div>
     );
   }
@@ -1373,12 +1458,8 @@ export default function App() {
         onSaveAsNewResume={openSaveAsNewModal}
         onImportResumeFile={handleImportResumeFile}
         onDeleteCurrentResume={handleDeleteCurrentResume}
-        onLogout={() => {
-          void logout();
-        }}
-        onLogoutAll={() => {
-          void logoutAll();
-        }}
+        onLogout={() => handleRequestLogout('single')}
+        onLogoutAll={() => handleRequestLogout('all')}
         isBusy={isMutating}
         branches={branches}
         currentBranch={currentBranch}
@@ -1396,15 +1477,11 @@ export default function App() {
         onOpenJdModal={() => setIsJdModalOpen(true)}
         onOpenAnalytics={() => setActiveView('analytics')}
         onOpenTracker={() => setActiveView('tracker')}
-        onOpenResearch={() => setIsResearchModalOpen(true)}
-        onOpenOnboarding={() => setIsOnboardingGuideOpen(true)}
         onOpenOnboardingWizard={() => setAppMode('onboarding')}
         onNavigateLanding={() => setAppMode('landing')}
         activeView={activeView}
         setActiveView={setActiveView}
         hasUncommittedChanges={hasUncommittedChanges}
-        milestone={milestone}
-        onOpenMilestoneModal={() => setIsMilestoneModalOpen(true)}
       />
 
       {/* Explicit Saved PostgreSQL Data vs Unsaved Draft Status Bar */}
@@ -1528,6 +1605,25 @@ export default function App() {
         </div>
       </div>
 
+      {draftStorageWarning && (
+        <div
+          role="alert"
+          className="no-print print:hidden border-b border-[#946B12] bg-[#FFFBEB] px-4 md:px-8 py-2 text-xs text-[#78350F] flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 font-medium">
+            <AlertCircle className="w-4 h-4 shrink-0 text-[#946B12]" />
+            <span>{draftStorageWarning}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => openCommitModal('feat')}
+            className="px-2.5 py-1 bg-[#121212] text-[#F4F1EA] font-sans font-bold text-[10px] uppercase tracking-wider shrink-0 cursor-pointer"
+          >
+            Commit Now
+          </button>
+        </div>
+      )}
+
       {workspaceError && (
         <div
           role="alert"
@@ -1594,122 +1690,128 @@ export default function App() {
         )}
 
         {activeView === 'diff' && (
-          <SemanticDiffViewer
-            versions={versions}
-            branches={branches}
-            currentVersion={currentVersion}
-            draftResumeData={draftResume}
-            hasUncommittedChanges={hasUncommittedChanges}
-            initialFromVersionId={diffFromCommitId}
-            initialToVersionId={diffToCommitId}
-            onLoadCommitDiff={handleLoadServerDiff}
-          />
+          <Suspense fallback={<WorkspaceLazyFallback label="Loading semantic diff viewer..." />}>
+            <SemanticDiffViewer
+              versions={versions}
+              branches={branches}
+              currentVersion={currentVersion}
+              draftResumeData={draftResume}
+              hasUncommittedChanges={hasUncommittedChanges}
+              initialFromVersionId={diffFromCommitId}
+              initialToVersionId={diffToCommitId}
+              onLoadCommitDiff={handleLoadServerDiff}
+            />
+          </Suspense>
         )}
 
         {activeView === 'tracker' && (
-          <ApplicationTracker
-            resumeId={activeGraph.resume.id}
-            branches={branches}
-            versions={versions}
-            activeBranchId={currentBranch.id}
-            activeHeadCommitId={currentVersion.id}
-            hasUncommittedChanges={hasUncommittedChanges}
-            hasUnknownDraftBase={hasUnknownDraftBase}
-            applications={applications}
-            isLoadingList={isLoadingApplications}
-            listError={applicationsError}
-            onRefreshList={async () => {
-              await loadApplicationsForResume(activeGraph.resume.id);
-            }}
-            onLoadApplicationDetail={async (appId, signal): Promise<ApiJobApplicationDetail> =>
-              resumeApi.getApplication(activeGraph.resume.id, appId, { signal })
-            }
-            onFetchCompatibleAnalyses={async (
-              commitId,
-              signal
-            ): Promise<ApiCompatibleJdAnalysis[]> =>
-              resumeApi.listCompatibleAnalysesForCommit(activeGraph.resume.id, commitId, {
-                signal,
-              })
-            }
-            onCreateApplication={async (
-              request: ApiCreateApplicationRequest,
-              idempotencyKey: string
-            ): Promise<ApiJobApplicationDetail> => {
-              const targetResumeId = activeGraph.resume.id;
-              const created = await resumeApi.createApplication(targetResumeId, request, {
-                idempotencyKey,
-              });
-              if (activeResumeIdRef.current === targetResumeId) {
-                setApplications((prev) => [
-                  created,
-                  ...prev.filter((item) => item.id !== created.id),
-                ]);
+          <Suspense fallback={<WorkspaceLazyFallback label="Loading application ledger..." />}>
+            <ApplicationTracker
+              resumeId={activeGraph.resume.id}
+              branches={branches}
+              versions={versions}
+              activeBranchId={currentBranch.id}
+              activeHeadCommitId={currentVersion.id}
+              hasUncommittedChanges={hasUncommittedChanges}
+              hasUnknownDraftBase={hasUnknownDraftBase}
+              applications={applications}
+              isLoadingList={isLoadingApplications}
+              listError={applicationsError}
+              onRefreshList={async () => {
+                await loadApplicationsForResume(activeGraph.resume.id);
+              }}
+              onLoadApplicationDetail={async (appId, signal): Promise<ApiJobApplicationDetail> =>
+                resumeApi.getApplication(activeGraph.resume.id, appId, { signal })
               }
-              return created;
-            }}
-            onUpdateApplication={async (
-              applicationId: string,
-              request: ApiUpdateApplicationRequest
-            ): Promise<ApiJobApplicationDetail> => {
-              const targetResumeId = activeGraph.resume.id;
-              const updated = await resumeApi.updateApplication(
-                targetResumeId,
-                applicationId,
-                request
-              );
-              if (activeResumeIdRef.current === targetResumeId) {
-                setApplications((prev) =>
-                  prev.map((item) => (item.id === updated.id ? updated : item))
+              onFetchCompatibleAnalyses={async (
+                commitId,
+                signal
+              ): Promise<ApiCompatibleJdAnalysis[]> =>
+                resumeApi.listCompatibleAnalysesForCommit(activeGraph.resume.id, commitId, {
+                  signal,
+                })
+              }
+              onCreateApplication={async (
+                request: ApiCreateApplicationRequest,
+                idempotencyKey: string
+              ): Promise<ApiJobApplicationDetail> => {
+                const targetResumeId = activeGraph.resume.id;
+                const created = await resumeApi.createApplication(targetResumeId, request, {
+                  idempotencyKey,
+                });
+                if (activeResumeIdRef.current === targetResumeId) {
+                  setApplications((prev) => [
+                    created,
+                    ...prev.filter((item) => item.id !== created.id),
+                  ]);
+                }
+                return created;
+              }}
+              onUpdateApplication={async (
+                applicationId: string,
+                request: ApiUpdateApplicationRequest
+              ): Promise<ApiJobApplicationDetail> => {
+                const targetResumeId = activeGraph.resume.id;
+                const updated = await resumeApi.updateApplication(
+                  targetResumeId,
+                  applicationId,
+                  request
                 );
-              }
-              return updated;
-            }}
-            onTransitionApplication={async (
-              applicationId: string,
-              request: ApiTransitionApplicationRequest
-            ): Promise<ApiJobApplicationDetail> => {
-              const targetResumeId = activeGraph.resume.id;
-              const updated = await resumeApi.transitionApplication(
-                targetResumeId,
-                applicationId,
-                request
-              );
-              if (activeResumeIdRef.current === targetResumeId) {
-                setApplications((prev) =>
-                  prev.map((item) => (item.id === updated.id ? updated : item))
+                if (activeResumeIdRef.current === targetResumeId) {
+                  setApplications((prev) =>
+                    prev.map((item) => (item.id === updated.id ? updated : item))
+                  );
+                }
+                return updated;
+              }}
+              onTransitionApplication={async (
+                applicationId: string,
+                request: ApiTransitionApplicationRequest
+              ): Promise<ApiJobApplicationDetail> => {
+                const targetResumeId = activeGraph.resume.id;
+                const updated = await resumeApi.transitionApplication(
+                  targetResumeId,
+                  applicationId,
+                  request
                 );
-              }
-              return updated;
-            }}
-            onDeleteApplication={async (applicationId: string, expectedVersion: number) => {
-              const targetResumeId = activeGraph.resume.id;
-              await resumeApi.deleteApplication(targetResumeId, applicationId, expectedVersion);
-              if (activeResumeIdRef.current === targetResumeId) {
-                setApplications((prev) => prev.filter((item) => item.id !== applicationId));
-                setInspectedSubmission((prev) =>
-                  prev?.id === applicationId ? null : prev
-                );
-              }
-            }}
-            onInspectSubmittedResume={(app) => {
-              setInspectedSubmission(app);
-            }}
-            onRequestCommitDraftFirst={() => {
-              openCommitModal('feat');
-            }}
-          />
+                if (activeResumeIdRef.current === targetResumeId) {
+                  setApplications((prev) =>
+                    prev.map((item) => (item.id === updated.id ? updated : item))
+                  );
+                }
+                return updated;
+              }}
+              onDeleteApplication={async (applicationId: string, expectedVersion: number) => {
+                const targetResumeId = activeGraph.resume.id;
+                await resumeApi.deleteApplication(targetResumeId, applicationId, expectedVersion);
+                if (activeResumeIdRef.current === targetResumeId) {
+                  setApplications((prev) => prev.filter((item) => item.id !== applicationId));
+                  setInspectedSubmission((prev) =>
+                    prev?.id === applicationId ? null : prev
+                  );
+                }
+              }}
+              onInspectSubmittedResume={(app) => {
+                setInspectedSubmission(app);
+              }}
+              onRequestCommitDraftFirst={() => {
+                openCommitModal('feat');
+              }}
+            />
+          </Suspense>
         )}
 
         {activeView === 'analytics' && (
-          <AnalyticsDashboard
-            report={analyticsReport}
-            isLoading={isLoadingAnalytics}
-            error={analyticsError}
-            onRefresh={async () => {
-              await loadAnalyticsForResume(activeGraph.resume.id);
-            }}
-          />
+          <Suspense fallback={<WorkspaceLazyFallback label="Loading empirical analytics..." />}>
+            <AnalyticsDashboard
+              report={analyticsReport}
+              isLoading={isLoadingAnalytics}
+              error={analyticsError}
+              onRefresh={async () => {
+                await loadAnalyticsForResume(activeGraph.resume.id);
+              }}
+            />
+          </Suspense>
         )}
       </main>
 
@@ -1721,92 +1823,104 @@ export default function App() {
           onOpenJdModal={() => setIsJdModalOpen(true)}
           onOpenCommitModal={() => openCommitModal('feat')}
           onOpenBranchManager={() => handleOpenBranchManager()}
-          onOpenOnboarding={() => setIsOnboardingGuideOpen(true)}
+          onOpenOnboarding={() => setAppMode('onboarding')}
           onNavigateLanding={() => setAppMode('landing')}
         />
       </div>
 
-      <CommitModal
-        isOpen={isCommitModalOpen}
-        onClose={() => setIsCommitModalOpen(false)}
-        authorName={user.fullName}
-        currentBranch={currentBranch}
-        headVersion={currentVersion}
-        draftResumeData={draftResume}
-        isCommitting={isMutating}
-        error={commitModalError}
-        staleHeadInfo={staleHeadInfo}
-        initialCategory={commitDefaultCategory}
-        onRefreshHead={handleRefreshStaleHead}
-        onForkFromBase={(baseCommitId) => {
-          handleOpenBranchManager(baseCommitId);
-        }}
-        onCommit={handleConfirmCommit}
-      />
+      <Suspense fallback={null}>
+        {isCommitModalOpen && (
+          <CommitModal
+            isOpen={isCommitModalOpen}
+            onClose={() => setIsCommitModalOpen(false)}
+            authorName={user.fullName}
+            currentBranch={currentBranch}
+            headVersion={currentVersion}
+            draftResumeData={draftResume}
+            isCommitting={isMutating}
+            error={commitModalError}
+            staleHeadInfo={staleHeadInfo}
+            initialCategory={commitDefaultCategory}
+            onRefreshHead={handleRefreshStaleHead}
+            onForkFromBase={(baseCommitId) => {
+              handleOpenBranchManager(baseCommitId);
+            }}
+            onCommit={handleConfirmCommit}
+          />
+        )}
 
-      <BranchManagerModal
-        isOpen={isBranchModalOpen}
-        onClose={() => setIsBranchModalOpen(false)}
-        branches={branches}
-        currentBranchId={currentBranch.id}
-        versions={versions}
-        initialSourceCommitId={forkSourceCommitId}
-        isSubmitting={isMutating}
-        error={branchModalError}
-        onSelectBranch={handleSelectBranch}
-        onCreateBranch={handleCreateBranch}
-      />
+        {isBranchModalOpen && (
+          <BranchManagerModal
+            isOpen={isBranchModalOpen}
+            onClose={() => setIsBranchModalOpen(false)}
+            branches={branches}
+            currentBranchId={currentBranch.id}
+            versions={versions}
+            initialSourceCommitId={forkSourceCommitId}
+            isSubmitting={isMutating}
+            error={branchModalError}
+            onSelectBranch={handleSelectBranch}
+            onCreateBranch={handleCreateBranch}
+          />
+        )}
 
-      <VersionTreeModal
-        isOpen={isVersionTreeOpen}
-        onClose={() => setIsVersionTreeOpen(false)}
-        versions={versions}
-        branches={branches}
-        currentBranchId={currentBranch.id}
-        currentBranchName={currentBranch.name}
-        currentVersionId={currentVersion.id}
-        hasUncommittedChanges={hasUncommittedChanges}
-        isMutating={isMutating}
-        onSelectCommit={async (commitId) => {
-          await handleEnsureCommitLoaded(commitId);
-        }}
-        onCheckoutToDraft={handleCheckoutCommitToDraft}
-        onRestoreToCommit={handleRestoreCommit}
-        onCompareWithVersion={(commitId) => {
-          setDiffFromCommitId(commitId);
-          setDiffToCommitId(currentVersion.id);
-          setActiveView('diff');
-        }}
-        onCreateBranchFromVersion={(commitId) => {
-          handleOpenBranchManager(commitId);
-        }}
-      />
+        {isVersionTreeOpen && (
+          <VersionTreeModal
+            isOpen={isVersionTreeOpen}
+            onClose={() => setIsVersionTreeOpen(false)}
+            versions={versions}
+            branches={branches}
+            currentBranchId={currentBranch.id}
+            currentBranchName={currentBranch.name}
+            currentVersionId={currentVersion.id}
+            hasUncommittedChanges={hasUncommittedChanges}
+            isMutating={isMutating}
+            onSelectCommit={async (commitId) => {
+              await handleEnsureCommitLoaded(commitId);
+            }}
+            onCheckoutToDraft={handleCheckoutCommitToDraft}
+            onRestoreToCommit={handleRestoreCommit}
+            onCompareWithVersion={(commitId) => {
+              setDiffFromCommitId(commitId);
+              setDiffToCommitId(currentVersion.id);
+              setActiveView('diff');
+            }}
+            onCreateBranchFromVersion={(commitId) => {
+              handleOpenBranchManager(commitId);
+            }}
+          />
+        )}
 
-      <SemanticMergeModal
-        isOpen={isMergeModalOpen}
-        onClose={() => setIsMergeModalOpen(false)}
-        branches={branches}
-        currentBranch={currentBranch}
-        targetBranchDraftBaseCommitId={
-          hasUncommittedChanges && !hasUnknownDraftBase
-            ? (draftBaseCommitId ?? currentVersion.id)
-            : undefined
-        }
-        onLoadPreview={handleLoadMergePreview}
-        onExecuteMerge={handleExecuteMerge}
-        onReloadWorkspaceHeads={handleReloadWorkspaceHeads}
-      />
+        {isMergeModalOpen && (
+          <SemanticMergeModal
+            isOpen={isMergeModalOpen}
+            onClose={() => setIsMergeModalOpen(false)}
+            branches={branches}
+            currentBranch={currentBranch}
+            targetBranchDraftBaseCommitId={
+              hasUncommittedChanges && !hasUnknownDraftBase
+                ? (draftBaseCommitId ?? currentVersion.id)
+                : undefined
+            }
+            onLoadPreview={handleLoadMergePreview}
+            onExecuteMerge={handleExecuteMerge}
+            onReloadWorkspaceHeads={handleReloadWorkspaceHeads}
+          />
+        )}
 
-      <DraftRecoveryModal
-        isOpen={isDraftRecoveryModalOpen}
-        onClose={() => setIsDraftRecoveryModalOpen(false)}
-        branchName={currentBranch.name}
-        baseCommitId={draftBaseCommitId ?? currentVersion.id}
-        targetHeadCommitId={currentVersion.id}
-        onLoadPreview={handleLoadDraftRecoveryPreview}
-        onCommitRecovery={handleCommitDraftRecovery}
-        onRefreshTargetHead={handleReloadWorkspaceHeads}
-      />
+        {isDraftRecoveryModalOpen && (
+          <DraftRecoveryModal
+            isOpen={isDraftRecoveryModalOpen}
+            onClose={() => setIsDraftRecoveryModalOpen(false)}
+            branchName={currentBranch.name}
+            baseCommitId={draftBaseCommitId ?? currentVersion.id}
+            targetHeadCommitId={currentVersion.id}
+            onLoadPreview={handleLoadDraftRecoveryPreview}
+            onCommitRecovery={handleCommitDraftRecovery}
+            onRefreshTargetHead={handleReloadWorkspaceHeads}
+          />
+        )}
+      </Suspense>
 
       {isSaveAsNewModalOpen && (
         <div
@@ -1816,6 +1930,7 @@ export default function App() {
           aria-labelledby="save-new-resume-title"
         >
           <form
+            ref={saveAsNewModalRef}
             onSubmit={handleConfirmSaveAsNewResume}
             className="bg-[#FAF8F5] border border-[#121212] w-full max-w-md p-6 shadow-[8px_8px_0px_0px_#121212] space-y-4"
           >
@@ -1867,73 +1982,114 @@ export default function App() {
         </div>
       )}
 
-      <JdOptimizerModal
-        isOpen={isJdModalOpen}
-        onClose={() => setIsJdModalOpen(false)}
-        resumeId={activeGraph.resume.id}
-        branchId={currentBranch.id}
-        branchName={currentBranch.name}
-        headCommitId={currentVersion.id}
-        draftBaseCommitId={draftBaseCommitId}
-        hasUncommittedChanges={hasUncommittedChanges}
-        isDraftBaseOutdated={isDraftBaseOutdated}
-        hasUnknownDraftBase={hasUnknownDraftBase}
-        resumeData={draftResume}
-        onApplyDraft={(updatedDraft, ctx) => {
-          if (
-            activeGraph.resume.id !== ctx.resumeId ||
-            activeGraph.activeBranch.id !== ctx.branchId
-          ) {
-            return;
-          }
-          setDraftResume(updatedDraft);
-          setWorkspaceStatusMsg(ctx.appliedNote);
-        }}
-        onOpenAiOptCommit={() => openCommitModal('ai-opt')}
-      />
-
-      <ResearchInsightsModal
-        isOpen={isResearchModalOpen}
-        onClose={() => setIsResearchModalOpen(false)}
-      />
-
-      <OnboardingModal
-        isOpen={isOnboardingGuideOpen}
-        onClose={() => setIsOnboardingGuideOpen(false)}
-        onSelectOption={(option) => {
-          setIsOnboardingGuideOpen(false);
-          if (option === 'fresh') {
-            setAppMode('onboarding');
-          }
-        }}
-      />
-
-      <MilestoneInfoModal
-        isOpen={isMilestoneModalOpen}
-        onClose={() => setIsMilestoneModalOpen(false)}
-        currentMilestone={milestone}
-        onSelectMilestone={setMilestone}
-      />
-
-      <ImportReviewModal
-        state={importReviewState}
-        isSubmitting={isMutating}
-        onClose={handleCancelImportReview}
-        onRetryStructuring={handleRetryImportStructuring}
-        onConfirmImport={handleConfirmImportReview}
-      />
-
-      {inspectedSubmission && (
-        <SubmittedResumeModal
-          resumeId={activeGraph.resume.id}
-          application={inspectedSubmission}
-          fallbackDraftData={draftResume}
-          onFetchCommitSnapshot={async (commitId, signal): Promise<ApiCommitEntity> =>
-            resumeApi.getCommit(activeGraph.resume.id, commitId, { signal })
-          }
-          onClose={() => setInspectedSubmission(null)}
-        />
+      {logoutConfirmMode && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#121212]/75 backdrop-blur-sm animate-fadeIn"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="logout-confirm-title"
+        >
+          <div
+            ref={logoutModalRef}
+            tabIndex={-1}
+            className="bg-[#FAF8F5] border-2 border-[#121212] w-full max-w-lg p-6 shadow-[8px_8px_0px_0px_#121212] space-y-4"
+          >
+            <div className="flex items-center gap-2.5 border-b border-[#121212]/20 pb-3">
+              {logoutConfirmMode === 'all' ? (
+                <ShieldOff className="w-5 h-5 text-[#991B1B]" />
+              ) : (
+                <LogOut className="w-5 h-5 text-[#121212]" />
+              )}
+              <h3
+                id="logout-confirm-title"
+                className="font-serif-display font-bold text-lg italic text-[#121212]"
+              >
+                {logoutConfirmMode === 'all'
+                  ? 'Sign Out All Devices — Unsaved Draft Protection'
+                  : 'Sign Out — Unsaved Draft Protection'}
+              </h3>
+            </div>
+            <p className="font-editorial-body text-xs text-[#121212]/85 leading-relaxed">
+              {hasUncommittedChanges
+                ? 'You have uncommitted edits in the active workspace.'
+                : 'You have locally cached unsaved drafts in this browser.'}{' '}
+              Choose whether to preserve your local drafts in this browser for your next sign-in or erase them for shared-device privacy.
+            </p>
+            <div className="flex flex-col sm:flex-row sm:justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setLogoutConfirmMode(null)}
+                className="px-3 py-2 bg-[#FAF8F5] hover:bg-[#EAE6DC] border border-[#121212] text-xs font-sans font-bold uppercase tracking-wider cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleConfirmLogout(false)}
+                className="px-3.5 py-2 bg-[#121212] hover:bg-[#2A2A2A] text-[#F4F1EA] border border-[#121212] text-xs font-sans font-bold uppercase tracking-wider cursor-pointer"
+              >
+                Sign Out &amp; Keep Drafts
+              </button>
+              <button
+                type="button"
+                onClick={() => handleConfirmLogout(true)}
+                className="px-3.5 py-2 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#991B1B] border border-[#991B1B] text-xs font-sans font-bold uppercase tracking-wider cursor-pointer"
+              >
+                Sign Out &amp; Erase Drafts
+              </button>
+            </div>
+          </div>
+        </div>
       )}
+
+      <Suspense fallback={null}>
+        {isJdModalOpen && (
+          <JdOptimizerModal
+            isOpen={isJdModalOpen}
+            onClose={() => setIsJdModalOpen(false)}
+            resumeId={activeGraph.resume.id}
+            branchId={currentBranch.id}
+            branchName={currentBranch.name}
+            headCommitId={currentVersion.id}
+            draftBaseCommitId={draftBaseCommitId}
+            hasUncommittedChanges={hasUncommittedChanges}
+            isDraftBaseOutdated={isDraftBaseOutdated}
+            hasUnknownDraftBase={hasUnknownDraftBase}
+            resumeData={draftResume}
+            onApplyDraft={(updatedDraft, ctx) => {
+              if (
+                activeGraph.resume.id !== ctx.resumeId ||
+                activeGraph.activeBranch.id !== ctx.branchId
+              ) {
+                return;
+              }
+              setDraftResume(updatedDraft);
+              setWorkspaceStatusMsg(ctx.appliedNote);
+            }}
+            onOpenAiOptCommit={() => openCommitModal('ai-opt')}
+          />
+        )}
+
+        <ImportReviewModal
+          state={importReviewState}
+          isSubmitting={isMutating}
+          onClose={handleCancelImportReview}
+          onRetryStructuring={handleRetryImportStructuring}
+          onConfirmImport={handleConfirmImportReview}
+        />
+
+        {inspectedSubmission && (
+          <SubmittedResumeModal
+            resumeId={activeGraph.resume.id}
+            application={inspectedSubmission}
+            fallbackDraftData={draftResume}
+            onFetchCommitSnapshot={async (commitId, signal): Promise<ApiCommitEntity> =>
+              resumeApi.getCommit(activeGraph.resume.id, commitId, { signal })
+            }
+            onClose={() => setInspectedSubmission(null)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

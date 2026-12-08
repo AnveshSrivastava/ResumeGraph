@@ -14,6 +14,7 @@ import type {
   ApiMergeResolution,
 } from '../types/api';
 import { ApiError } from '../services/apiClient';
+import { useAccessibleModal } from '../hooks/useAccessibleModal';
 import {
   buildValidatedResolutionsPayload,
   formatConflictValue,
@@ -48,6 +49,8 @@ export const DraftRecoveryModal: React.FC<DraftRecoveryModalProps> = ({
   onCommitRecovery,
   onRefreshTargetHead,
 }) => {
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+  useAccessibleModal(isOpen, onClose, dialogRef);
   const [preview, setPreview] = React.useState<ApiDraftRecoveryPreviewResult | null>(null);
   const [isLoading, setIsLoading] = React.useState(false);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
@@ -197,7 +200,11 @@ export const DraftRecoveryModal: React.FC<DraftRecoveryModalProps> = ({
       aria-modal="true"
       aria-labelledby="draft-recovery-title"
     >
-      <div className="bg-[#FAF8F5] border border-[#121212] w-full max-w-4xl max-h-[90vh] flex flex-col shadow-[8px_8px_0px_0px_#121212] overflow-hidden">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="bg-[#FAF8F5] border border-[#121212] w-full max-w-4xl max-h-[90vh] flex flex-col shadow-[8px_8px_0px_0px_#121212] overflow-hidden"
+      >
         <div className="px-6 py-4 border-b border-[#121212] flex items-center justify-between bg-[#F4F1EA]">
           <div className="flex items-center gap-3">
             <div className="p-2 border border-[#121212] bg-[#FAF8F5] text-[#121212] shadow-[2px_2px_0px_0px_#121212]">

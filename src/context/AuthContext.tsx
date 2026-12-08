@@ -6,14 +6,19 @@ import { clearUserDrafts } from '../utils/draftStorage';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated';
 
+export interface LogoutOptions {
+  /** Shared-device option: remove locally cached unsaved drafts for this user upon sign-out (defaults to false). */
+  clearLocalDrafts?: boolean;
+}
+
 export interface AuthContextValue {
   status: AuthStatus;
   user: AuthUser | null;
   authNotice: string | null;
   login: (payload: LoginRequest) => Promise<AuthUser>;
   register: (payload: RegisterRequest) => Promise<AuthUser>;
-  logout: () => Promise<void>;
-  logoutAll: () => Promise<number>;
+  logout: (options?: LogoutOptions) => Promise<void>;
+  logoutAll: (options?: LogoutOptions) => Promise<number>;
   refreshSession: () => Promise<AuthUser | null>;
   clearNotice: () => void;
 }
@@ -94,34 +99,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return result.user;
   }, []);
 
-  const logout = useCallback(async (): Promise<void> => {
-    const activeUserId = user?.id;
-    try {
-      await authApi.logout();
-    } finally {
-      if (activeUserId) {
-        clearUserDrafts(activeUserId);
+  const logout = useCallback(
+    async (options: LogoutOptions = {}): Promise<void> => {
+      const activeUserId = user?.id;
+      try {
+        await authApi.logout();
+      } finally {
+        if (options.clearLocalDrafts && activeUserId) {
+          clearUserDrafts(activeUserId);
+        }
+        setUser(null);
+        setStatus('unauthenticated');
+        setAuthNotice(null);
       }
-      setUser(null);
-      setStatus('unauthenticated');
-      setAuthNotice(null);
-    }
-  }, [user?.id]);
+    },
+    [user?.id]
+  );
 
-  const logoutAll = useCallback(async (): Promise<number> => {
-    const activeUserId = user?.id;
-    try {
-      const res = await authApi.logoutAll();
-      return res.revokedCount;
-    } finally {
-      if (activeUserId) {
-        clearUserDrafts(activeUserId);
+  const logoutAll = useCallback(
+    async (options: LogoutOptions = {}): Promise<number> => {
+      const activeUserId = user?.id;
+      try {
+        const res = await authApi.logoutAll();
+        return res.revokedCount;
+      } finally {
+        if (options.clearLocalDrafts && activeUserId) {
+          clearUserDrafts(activeUserId);
+        }
+        setUser(null);
+        setStatus('unauthenticated');
+        setAuthNotice(null);
       }
-      setUser(null);
-      setStatus('unauthenticated');
-      setAuthNotice(null);
-    }
-  }, [user?.id]);
+    },
+    [user?.id]
+  );
 
   const clearNotice = useCallback(() => {
     setAuthNotice(null);

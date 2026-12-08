@@ -311,9 +311,10 @@ describe('Protected App Integration Workflow', () => {
       expect(screen.getAllByText(/UNSAVED LOCAL DRAFT/i).length).toBeGreaterThan(0)
     );
 
-    // Logout Alice -> clears Alice's drafts while preserving Bob's
-    fireEvent.click(screen.getByTitle(/Profile & Workspace Settings/i));
-    fireEvent.click(screen.getByText('Sign Out'));
+    // Logout Alice -> explicit Sign Out confirmation dialog offers Keep vs Erase; choose Erase for shared device
+    fireEvent.click(await screen.findByTitle(/Profile & Workspace Settings/i));
+    fireEvent.click(await screen.findByText('Sign Out'));
+    fireEvent.click(await screen.findByRole('button', { name: /Sign Out & Erase Drafts/i }));
     await waitFor(() => expect(screen.getByText(/Create Free Account/i)).toBeInTheDocument());
     expect(window.localStorage.getItem(buildDraftStorageKey(aliceId, 'res-alice', 'br-alice'))).toBeNull();
     expect(window.localStorage.getItem(buildDraftStorageKey(bobId, 'res-bob', 'br-bob'))).not.toBeNull();
@@ -508,7 +509,7 @@ describe('Protected App Integration Workflow', () => {
 
     // Open CommitModal -> first attempt hits 409 STALE_HEAD
     fireEvent.click(screen.getByRole('button', { name: /Commit \*/i }));
-    fireEvent.change(screen.getByLabelText(/Commit Message/i), {
+    fireEvent.change(await screen.findByLabelText(/Commit Message/i), {
       target: { value: 'Committed after refresh' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Snapshot & Commit/i }));
@@ -532,7 +533,7 @@ describe('Protected App Integration Workflow', () => {
     // Create new branch via Header branch menu -> Manage / Fork
     fireEvent.click(screen.getByTitle(/Switch active branch or fork a new branch/i));
     fireEvent.click(screen.getByText(/Manage \/ Fork/i));
-    fireEvent.change(screen.getByLabelText(/Branch Slug/i), { target: { value: 'ai-ml' } });
+    fireEvent.change(await screen.findByLabelText(/Branch Slug/i), { target: { value: 'ai-ml' } });
     fireEvent.change(screen.getByLabelText(/Display Title/i), { target: { value: 'AI / ML' } });
     fireEvent.click(screen.getByRole('button', { name: /Create & Checkout Branch/i }));
     await waitFor(() => expect(createBranchSpy).toHaveBeenCalledTimes(1));
@@ -662,7 +663,7 @@ describe('Protected App Integration Workflow', () => {
     await waitFor(() => expect(screen.getByText(/Stale Head Detected/i)).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: /Fork Branch from My Base/i }));
-    fireEvent.change(screen.getByLabelText(/Branch Slug/i), {
+    fireEvent.change(await screen.findByLabelText(/Branch Slug/i), {
       target: { value: 'my-rescue-branch' },
     });
     fireEvent.change(screen.getByLabelText(/Display Title/i), {
@@ -1110,7 +1111,7 @@ describe('Protected App Integration Workflow', () => {
     );
 
     // Choose Custom Edit for summary conflict
-    fireEvent.click(screen.getByRole('button', { name: /Custom Edit/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Custom Edit/i }));
     fireEvent.change(screen.getByDisplayValue('Merged target summary'), {
       target: { value: 'Reconciled summary keeping merged context + draft' },
     });
@@ -2306,7 +2307,7 @@ describe('Protected App Integration Workflow', () => {
     // Click Analytics on Resume A (request stays in flight)
     fireEvent.click(screen.getByRole('button', { name: /Analytics/i }));
     expect(
-      screen.getByText(/Computing empirical ledger from PostgreSQL snapshot/i)
+      await screen.findByText(/Computing empirical ledger from PostgreSQL snapshot/i)
     ).toBeInTheDocument();
 
     // Switch to Resume B while Resume A analytics are still loading
@@ -2335,5 +2336,75 @@ describe('Protected App Integration Workflow', () => {
         (document.getElementById('resume-summary-textarea') as HTMLTextAreaElement).value
       ).toBe('KEEP UNSAVED DRAFT ACROSS ANALYTICS')
     );
+  });
+
+  it('Phase 10: preserves local drafts across Sign Out & Keep Drafts and warns cleanly when localStorage quota fails', async () => {
+    const aliceId = 'user-alice-p10';
+    const graphA = makeGraph(aliceId, 'res-p10', 'br-p10', 'Draft Safe Resume', 'Initial summary');
+
+    vi.spyOn(authApi, 'me').mockResolvedValueOnce({
+      user: { id: aliceId, email: 'alice@example.com', fullName: 'Alice' },
+      csrfToken: 'csrf-p10',
+      expiresAt: '2026-12-31T00:00:00.000Z',
+    });
+    vi.spyOn(resumeApi, 'listResumes').mockResolvedValueOnce([graphA.resume]);
+    vi.spyOn(resumeApi, 'getResume').mockResolvedValueOnce(graphA);
+    vi.spyOn(resumeApi, 'getHistory').mockResolvedValueOnce({
+      resume: graphA.resume,
+      branches: graphA.branches,
+      commits: [],
+      rootCommitId: graphA.headCommit.id,
+    });
+    vi.spyOn(authApi, 'logout').mockResolvedValueOnce();
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText(/PostgreSQL Record:/i)).toBeInTheDocument());
+
+    // Simulate quota error during edit -> warning banner renders without crashing
+    const quotaSpy = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+      const e = new Error('QuotaExceededError');
+      (e as { name: string }).name = 'QuotaExceededError';
+      throw e;
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Executive Summary/i }));
+    fireEvent.change(document.getElementById('resume-summary-textarea')!, {
+      target: { value: 'Unsaved summary edit 1' },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByText(/Browser storage quota exceeded/i)).toBeInTheDocument()
+    );
+    quotaSpy.mockRestore();
+
+    // Edit again with healthy storage -> warning clears and draft caches with baseCommitId
+    fireEvent.change(document.getElementById('resume-summary-textarea')!, {
+      target: { value: 'Unsaved summary persisted locally' },
+    });
+    await waitFor(() =>
+      expect(screen.queryByText(/Browser storage quota exceeded/i)).toBeNull()
+    );
+
+    // Click Sign Out -> choose "Sign Out & Keep Drafts" -> draft remains intact in localStorage
+    fireEvent.click(screen.getByTitle(/Profile & Workspace Settings/i));
+    fireEvent.click(screen.getByText('Sign Out'));
+    fireEvent.click(await screen.findByRole('button', { name: /Sign Out & Keep Drafts/i }));
+    await waitFor(() => expect(screen.getByText(/Create Free Account/i)).toBeInTheDocument());
+
+    const cachedRaw = window.localStorage.getItem(
+      buildDraftStorageKey(aliceId, graphA.resume.id, graphA.activeBranch.id)
+    );
+    expect(cachedRaw).not.toBeNull();
+    const parsedCached = JSON.parse(cachedRaw!) as {
+      baseCommitId?: string;
+      resumeData?: { summary?: { text?: string } };
+    };
+    expect(parsedCached.baseCommitId).toBe(graphA.headCommit.id);
+    expect(parsedCached.resumeData?.summary?.text).toBe('Unsaved summary persisted locally');
   });
 });

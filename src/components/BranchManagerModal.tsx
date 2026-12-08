@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, GitBranch, Plus } from 'lucide-react';
 import { ResumeBranch, ResumeVersion } from '../types/resume';
+import { useAccessibleModal } from '../hooks/useAccessibleModal';
 
 interface BranchManagerModalProps {
   isOpen: boolean;
@@ -61,6 +62,9 @@ export const BranchManagerModal: React.FC<BranchManagerModalProps> = ({
     }
   }, [isOpen, defaultSourceCommitId]);
 
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+  useAccessibleModal(isOpen, onClose, dialogRef);
+
   if (!isOpen) return null;
 
   const formattedSlug = name
@@ -89,7 +93,11 @@ export const BranchManagerModal: React.FC<BranchManagerModalProps> = ({
       aria-modal="true"
       aria-labelledby="branch-manager-title"
     >
-      <div className="bg-[#FAF8F5] border border-[#121212] w-full max-w-3xl max-h-[90vh] flex flex-col shadow-[8px_8px_0px_0px_#121212] overflow-hidden">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="bg-[#FAF8F5] border border-[#121212] w-full max-w-3xl max-h-[90vh] flex flex-col shadow-[8px_8px_0px_0px_#121212] overflow-hidden"
+      >
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#121212] flex items-center justify-between bg-[#F4F1EA]">
           <div className="flex items-center gap-3">

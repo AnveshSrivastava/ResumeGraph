@@ -18,6 +18,7 @@ import {
   validateResumeForPersistence,
 } from '../utils/resumeAdapter';
 import { ResumeEditor } from './ResumeEditor';
+import { useAccessibleModal } from '../hooks/useAccessibleModal';
 
 export type ImportReviewModalState =
   | { status: 'closed' }
@@ -103,6 +104,9 @@ export const ImportReviewModal: React.FC<ImportReviewModalProps> = ({
   const [confirmErrors, setConfirmErrors] = React.useState<string[]>([]);
   const [submitError, setSubmitError] = React.useState<string | null>(null);
   const [isRetryingAi, setIsRetryingAi] = React.useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = React.useState(false);
+  const initialDraftJsonRef = React.useRef<string | null>(null);
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
 
   // Track stable idempotency key per distinct payload so double-clicks / retries replay cleanly
   const idempotencyStateRef = React.useRef<{ signature: string; key: string }>({
@@ -125,6 +129,8 @@ export const ImportReviewModal: React.FC<ImportReviewModalProps> = ({
       setTitle(state.preview.suggestedTitle);
       setInitialCommitMessage(`Initial commit from imported file: ${state.preview.fileName}`);
       setReviewDraft(uiDraft);
+      initialDraftJsonRef.current = JSON.stringify(uiDraft);
+      setConfirmDiscardOpen(false);
       setShowRawText(
         state.preview.unmappedLines.length > 0 || state.preview.warnings.length > 0
       );
@@ -137,6 +143,8 @@ export const ImportReviewModal: React.FC<ImportReviewModalProps> = ({
       setTitle(baseName);
       setInitialCommitMessage(`Initial commit from manual review: ${state.fileName}`);
       setReviewDraft(null);
+      initialDraftJsonRef.current = null;
+      setConfirmDiscardOpen(false);
       setShowRawText(true);
       idempotencyStateRef.current = {
         signature: '',
@@ -144,11 +152,32 @@ export const ImportReviewModal: React.FC<ImportReviewModalProps> = ({
       };
     } else if (state.status === 'closed') {
       setReviewDraft(null);
+      initialDraftJsonRef.current = null;
+      setConfirmDiscardOpen(false);
       setConfirmErrors([]);
       setSubmitError(null);
       setManualFallbackActive(false);
     }
   }, [state]);
+
+  const hasDirtyImportChanges = Boolean(
+    reviewDraft &&
+      ((initialDraftJsonRef.current !== null &&
+        JSON.stringify(reviewDraft) !== initialDraftJsonRef.current) ||
+        (initialDraftJsonRef.current === null && state.status === 'ai_failed_extracted'))
+  );
+
+  const handleRequestClose = React.useCallback(() => {
+    if (isSubmitting || isRetryingAi) return;
+    if (hasDirtyImportChanges && !confirmDiscardOpen) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    setConfirmDiscardOpen(false);
+    onClose();
+  }, [confirmDiscardOpen, hasDirtyImportChanges, isRetryingAi, isSubmitting, onClose]);
+
+  useAccessibleModal(state.status !== 'closed', handleRequestClose, dialogRef);
 
   if (state.status === 'closed') return null;
 
@@ -235,7 +264,11 @@ export const ImportReviewModal: React.FC<ImportReviewModalProps> = ({
       aria-modal="true"
       aria-labelledby="import-review-modal-title"
     >
-      <div className="bg-[#FAF8F5] border border-[#121212] w-full max-w-6xl h-[92vh] flex flex-col shadow-[8px_8px_0px_0px_#121212] overflow-hidden">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="bg-[#FAF8F5] border border-[#121212] w-full max-w-6xl h-[92vh] flex flex-col shadow-[8px_8px_0px_0px_#121212] overflow-hidden"
+      >
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-[#121212] flex items-center justify-between bg-[#F4F1EA]">
           <div className="flex items-center gap-3">
@@ -264,13 +297,43 @@ export const ImportReviewModal: React.FC<ImportReviewModalProps> = ({
           <button
             type="button"
             disabled={isSubmitting || isRetryingAi}
-            onClick={onClose}
+            onClick={handleRequestClose}
             className="p-1.5 text-[#121212] hover:opacity-60 disabled:opacity-40 cursor-pointer"
             aria-label="Cancel import review"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {confirmDiscardOpen && (
+          <div
+            role="alert"
+            className="px-5 py-2.5 bg-[#FFFBEB] border-b border-[#946B12] text-xs text-[#78350F] flex flex-wrap items-center justify-between gap-3"
+          >
+            <span className="font-semibold">
+              You have unconfirmed edits inside this import review. Closing discards these temporary import edits.
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscardOpen(false)}
+                className="px-2.5 py-1 bg-[#FAF8F5] border border-[#121212] text-[#121212] font-bold uppercase text-[10px] cursor-pointer"
+              >
+                Keep Reviewing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDiscardOpen(false);
+                  onClose();
+                }}
+                className="px-2.5 py-1 bg-[#991B1B] text-[#FAF8F5] border border-[#991B1B] font-bold uppercase text-[10px] cursor-pointer"
+              >
+                Discard Import Review
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Body */}
         <div className="flex-1 flex flex-col overflow-hidden">

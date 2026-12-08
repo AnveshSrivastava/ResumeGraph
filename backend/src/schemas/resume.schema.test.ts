@@ -451,4 +451,31 @@ describe('Canonical ResumeData v2 Schema & Backend ID Generation Tests', () => {
       }).success
     ).toBe(true);
   });
+
+  it('rejects javascript:, data:, vbscript:, and file: URLs pre-database across resume schemas', () => {
+    for (const badUrl of [
+      'javascript:alert(1)',
+      '  JaVaScRiPt:alert(document.cookie)',
+      'data:text/html,<script>alert(1)</script>',
+      'vbscript:msgbox(1)',
+      'file:///etc/passwd',
+    ]) {
+      expect(
+        createResumeRequestSchema.safeParse({
+          title: 'XSS Link Check',
+          data: {
+            personalInfo: { fullName: 'Alex' },
+            links: [{ label: 'Bad', url: badUrl }],
+          },
+        }).success
+      ).toBe(false);
+
+      expect(
+        createProjectInputSchema.safeParse({
+          name: 'Proj',
+          url: badUrl,
+        }).success
+      ).toBe(false);
+    }
+  });
 });

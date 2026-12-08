@@ -7,7 +7,6 @@ import {
   Sparkles,
   BarChart3,
   Briefcase,
-  BookOpen,
   Plus,
   ArrowRightLeft,
   ChevronDown,
@@ -26,7 +25,6 @@ import {
 } from 'lucide-react';
 import { ResumeBranch, ResumeVersion } from '../types/resume';
 import type { ApiResumeSummary } from '../types/api';
-import { MilestoneId } from '../config/milestone';
 
 interface HeaderProps {
   userName?: string;
@@ -53,15 +51,11 @@ interface HeaderProps {
   onOpenJdModal: () => void;
   onOpenAnalytics: () => void;
   onOpenTracker: () => void;
-  onOpenResearch: () => void;
-  onOpenOnboarding: () => void;
   onOpenOnboardingWizard: () => void;
   onNavigateLanding: () => void;
   activeView: 'editor' | 'preview' | 'diff' | 'tracker' | 'analytics';
   setActiveView: (view: 'editor' | 'preview' | 'diff' | 'tracker' | 'analytics') => void;
   hasUncommittedChanges: boolean;
-  milestone: MilestoneId;
-  onOpenMilestoneModal: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -87,39 +81,43 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenVersionTree,
   onOpenMergeModal,
   onOpenJdModal,
-  onOpenResearch,
-  onOpenOnboarding,
   onOpenOnboardingWizard,
   onNavigateLanding,
   activeView,
   setActiveView,
   hasUncommittedChanges,
-  milestone,
-  onOpenMilestoneModal
 }) => {
   const [resumeMenuOpen, setResumeMenuOpen] = React.useState(false);
   const [branchMenuOpen, setBranchMenuOpen] = React.useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setResumeMenuOpen(false);
+        setBranchMenuOpen(false);
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   return (
     <header className="no-print print:hidden border-b border-[#121212] bg-[#F4F1EA] sticky top-0 z-40 px-4 md:px-8 py-3.5 transition-all">
       <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
         {/* Brand & Project Identity */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
           <div className="flex flex-col">
             <div className="flex items-center gap-2">
               <span className="font-sans text-[9px] font-bold uppercase tracking-[0.3em] text-[#121212]/60">
-                ARCHIVE · VOL. VIII
+                VERSION-CONTROLLED WORKSPACE
               </span>
-              <button
-                onClick={onOpenMilestoneModal}
-                className="font-mono text-[9px] uppercase px-1.5 py-0.5 bg-[#264634] text-[#FAF8F5] font-semibold tracking-wider hover:bg-[#1b3225] transition-colors flex items-center gap-1 cursor-pointer"
-                title="View Active Milestone Scope (Showcase 1)"
-              >
+              <span className="font-mono text-[9px] uppercase px-1.5 py-0.5 bg-[#264634] text-[#FAF8F5] font-semibold tracking-wider inline-flex items-center gap-1">
                 <Layers className="w-2.5 h-2.5 text-[#E5C378]" />
-                <span>{milestone === 'showcase-1' ? 'Showcase 1' : 'Full Engine'}</span>
-              </button>
+                <span>PostgreSQL DAG</span>
+              </span>
             </div>
             <div className="flex items-baseline gap-2">
               <button
@@ -226,26 +224,6 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             )}
           </div>
-
-          {/* Quick Guide Trigger */}
-          <button
-            onClick={onOpenOnboarding}
-            className="flex items-center gap-1.5 text-[10px] font-sans font-bold uppercase tracking-[0.15em] text-[#121212] bg-[#FAF8F5] hover:bg-[#121212] hover:text-[#F4F1EA] border border-[#121212] px-2.5 py-1.5 transition-all shadow-[2px_2px_0px_0px_#121212] cursor-pointer"
-            title="Open Intro Onboarding & Architecture Tour"
-          >
-            <Sparkles className="w-3 h-3 text-[#946B12]" />
-            <span>Guide</span>
-          </button>
-
-          {/* Research Spec Trigger */}
-          <button
-            onClick={onOpenResearch}
-            className="hidden lg:flex items-center gap-1.5 text-[10px] font-sans font-bold uppercase tracking-[0.15em] text-[#121212]/80 bg-[#FAF8F5] hover:bg-[#121212] hover:text-[#F4F1EA] border border-[#121212]/40 px-2.5 py-1.5 transition-all shadow-[2px_2px_0px_0px_#121212]"
-            title="View Undergraduate Research Specification (RQ1-RQ5)"
-          >
-            <BookOpen className="w-3 h-3" />
-            <span>Research</span>
-          </button>
         </div>
 
         {/* Hidden PDF/DOCX File Input */}
@@ -464,19 +442,23 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             disabled={isBusy}
             onClick={onSaveAsNewResume}
-            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 text-xs font-sans font-bold uppercase tracking-[0.1em] border border-[#121212] bg-[#FAF8F5] hover:bg-[#EAE6DC] text-[#121212] transition-all shadow-[2px_2px_0px_0px_#121212] cursor-pointer disabled:opacity-60"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-sans font-bold uppercase tracking-[0.1em] border border-[#121212] bg-[#FAF8F5] hover:bg-[#EAE6DC] text-[#121212] transition-all shadow-[2px_2px_0px_0px_#121212] cursor-pointer disabled:opacity-60"
             title="Create an independent new resume in PostgreSQL from current content"
           >
             <Save className="w-3.5 h-3.5" />
-            <span>Save as New Resume</span>
+            <span className="hidden sm:inline">Save as New Resume</span>
+            <span className="sm:hidden">Save New</span>
           </button>
         </div>
 
         {/* View Mode Navigation Tabs */}
-        <div className="flex items-center bg-[#FAF8F5] border border-[#121212] p-0.5 shadow-[2px_2px_0px_0px_#121212]">
+        <nav
+          aria-label="Workspace views"
+          className="flex items-center bg-[#FAF8F5] border border-[#121212] p-0.5 shadow-[2px_2px_0px_0px_#121212] overflow-x-auto max-w-full"
+        >
           <button
             onClick={() => setActiveView('editor')}
-            className={`px-3 py-1.5 font-sans text-[10px] font-bold uppercase tracking-[0.15em] transition-all flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 font-sans text-[10px] font-bold uppercase tracking-[0.15em] transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
               activeView === 'editor'
                 ? 'bg-[#121212] text-[#F4F1EA]'
                 : 'text-[#121212]/60 hover:text-[#121212] hover:bg-[#EAE6DC]'
@@ -487,7 +469,7 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
           <button
             onClick={() => setActiveView('preview')}
-            className={`px-3 py-1.5 font-sans text-[10px] font-bold uppercase tracking-[0.15em] transition-all flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 font-sans text-[10px] font-bold uppercase tracking-[0.15em] transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
               activeView === 'preview'
                 ? 'bg-[#121212] text-[#F4F1EA]'
                 : 'text-[#121212]/60 hover:text-[#121212] hover:bg-[#EAE6DC]'
@@ -497,7 +479,7 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
           <button
             onClick={() => setActiveView('diff')}
-            className={`px-3 py-1.5 font-sans text-[10px] font-bold uppercase tracking-[0.15em] transition-all flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 font-sans text-[10px] font-bold uppercase tracking-[0.15em] transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
               activeView === 'diff'
                 ? 'bg-[#121212] text-[#F4F1EA]'
                 : 'text-[#121212]/60 hover:text-[#121212] hover:bg-[#EAE6DC]'
@@ -505,15 +487,10 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <ArrowRightLeft className="w-3 h-3" />
             <span>Diff</span>
-            {milestone === 'showcase-1' && (
-              <span className="text-[8px] font-mono uppercase px-1 py-0.2 bg-[#946B12]/15 text-[#946B12] font-semibold border border-[#946B12]/30">
-                S2
-              </span>
-            )}
           </button>
           <button
             onClick={() => setActiveView('tracker')}
-            className={`px-3 py-1.5 font-sans text-[10px] font-bold uppercase tracking-[0.15em] transition-all flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 font-sans text-[10px] font-bold uppercase tracking-[0.15em] transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
               activeView === 'tracker'
                 ? 'bg-[#121212] text-[#F4F1EA]'
                 : 'text-[#121212]/60 hover:text-[#121212] hover:bg-[#EAE6DC]'
@@ -521,15 +498,10 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <Briefcase className="w-3 h-3" />
             <span className="hidden sm:inline">Applications</span>
-            {milestone === 'showcase-1' && (
-              <span className="text-[8px] font-mono uppercase px-1 py-0.2 bg-[#946B12]/15 text-[#946B12] font-semibold border border-[#946B12]/30">
-                S2
-              </span>
-            )}
           </button>
           <button
             onClick={() => setActiveView('analytics')}
-            className={`px-3 py-1.5 font-sans text-[10px] font-bold uppercase tracking-[0.15em] transition-all flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 font-sans text-[10px] font-bold uppercase tracking-[0.15em] transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
               activeView === 'analytics'
                 ? 'bg-[#121212] text-[#F4F1EA]'
                 : 'text-[#121212]/60 hover:text-[#121212] hover:bg-[#EAE6DC]'
@@ -537,13 +509,8 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <BarChart3 className="w-3 h-3" />
             <span className="hidden sm:inline">Analytics</span>
-            {milestone === 'showcase-1' && (
-              <span className="text-[8px] font-mono uppercase px-1 py-0.2 bg-[#946B12]/15 text-[#946B12] font-semibold border border-[#946B12]/30">
-                S2
-              </span>
-            )}
           </button>
-        </div>
+        </nav>
 
         {/* Action Tools: Semantic Merge & JD AI Optimization */}
         <div className="flex items-center gap-2">

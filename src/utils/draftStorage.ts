@@ -16,12 +16,33 @@ export interface SaveDraftOptions {
   preserveExistingBase?: boolean;
 }
 
+export interface SaveDraftResult {
+  saved: boolean;
+  error?: 'quota_exceeded' | 'storage_unavailable' | 'write_failed';
+  message?: string;
+}
+
 function getStorage(storage?: Storage): Storage | null {
-  if (storage) return storage;
-  if (typeof window !== 'undefined' && window.localStorage) {
-    return window.localStorage;
+  try {
+    if (storage) return storage;
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    return null;
   }
   return null;
+}
+
+function isQuotaExceededError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const domErr = err as { name?: string; code?: number };
+  return (
+    domErr.name === 'QuotaExceededError' ||
+    domErr.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    domErr.code === 22 ||
+    domErr.code === 1014
+  );
 }
 
 export function buildDraftStorageKey(
@@ -42,7 +63,7 @@ export function saveUnsavedDraft(
   resumeData: ResumeData,
   storageOrOptions?: Storage | SaveDraftOptions,
   maybeStorage?: Storage
-): void {
+): SaveDraftResult {
   const isStorage =
     storageOrOptions &&
     typeof (storageOrOptions as Storage).getItem === 'function' &&
@@ -52,7 +73,14 @@ export function saveUnsavedDraft(
     ? {}
     : ((storageOrOptions as SaveDraftOptions | undefined) ?? {});
   const store = getStorage(isStorage ? (storageOrOptions as Storage) : maybeStorage);
-  if (!store) return;
+  if (!store) {
+    return {
+      saved: false,
+      error: 'storage_unavailable',
+      message:
+        'Browser local draft storage is unavailable. Commit your changes to PostgreSQL before closing this tab.',
+    };
+  }
 
   const key = buildDraftStorageKey(userId, resumeId, branchId);
   let resolvedBaseCommitId = options.baseCommitId;
@@ -72,7 +100,25 @@ export function saveUnsavedDraft(
     ...(resolvedBaseSnapshot ? { baseSnapshot: resolvedBaseSnapshot } : {}),
     resumeData,
   };
-  store.setItem(key, JSON.stringify(record));
+  try {
+    store.setItem(key, JSON.stringify(record));
+    return { saved: true };
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      return {
+        saved: false,
+        error: 'quota_exceeded',
+        message:
+          'Browser storage quota exceeded; latest edits could not be cached locally. Commit your changes or free browser storage.',
+      };
+    }
+    return {
+      saved: false,
+      error: 'write_failed',
+      message:
+        'Unable to cache unsaved draft in browser storage. Commit your changes to avoid losing work.',
+    };
+  }
 }
 
 export function loadUnsavedDraft(
@@ -85,7 +131,12 @@ export function loadUnsavedDraft(
   if (!store) return null;
 
   const key = buildDraftStorageKey(userId, resumeId, branchId);
-  const raw = store.getItem(key);
+  let raw: string | null = null;
+  try {
+    raw = store.getItem(key);
+  } catch {
+    return null;
+  }
   if (!raw) return null;
 
   try {
@@ -113,7 +164,28 @@ export function clearUnsavedDraft(
 ): void {
   const store = getStorage(storage);
   if (!store) return;
-  store.removeItem(buildDraftStorageKey(userId, resumeId, branchId));
+  try {
+    store.removeItem(buildDraftStorageKey(userId, resumeId, branchId));
+  } catch {
+    // Ignore restricted storage removal failures
+  }
+}
+
+export function hasAnyUserDrafts(userId: string, storage?: Storage): boolean {
+  const store = getStorage(storage);
+  if (!store || !userId) return false;
+  const userPrefix = `${DRAFT_KEY_PREFIX}${userId}:`;
+  try {
+    for (let i = 0; i < store.length; i++) {
+      const key = store.key(i);
+      if (key && key.startsWith(userPrefix)) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 /**
@@ -126,14 +198,18 @@ export function clearUserDrafts(userId: string, storage?: Storage): number {
 
   const userPrefix = `${DRAFT_KEY_PREFIX}${userId}:`;
   const keysToDelete: string[] = [];
-  for (let i = 0; i < store.length; i++) {
-    const key = store.key(i);
-    if (key && key.startsWith(userPrefix)) {
-      keysToDelete.push(key);
+  try {
+    for (let i = 0; i < store.length; i++) {
+      const key = store.key(i);
+      if (key && key.startsWith(userPrefix)) {
+        keysToDelete.push(key);
+      }
     }
-  }
-  for (const key of keysToDelete) {
-    store.removeItem(key);
+    for (const key of keysToDelete) {
+      store.removeItem(key);
+    }
+  } catch {
+    return keysToDelete.length;
   }
   return keysToDelete.length;
 }

@@ -149,6 +149,12 @@ const rawEnvSchema = z.object({
     .default('x-csrf-token'),
   SESSION_IDLE_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 365).default(168),
   SESSION_ABSOLUTE_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  SERVE_FRONTEND: booleanStringSchema.optional(),
+  FRONTEND_DIST_DIR: z
+    .string()
+    .trim()
+    .transform((v) => (v.length === 0 ? undefined : v))
+    .optional(),
 });
 
 export interface Env {
@@ -171,6 +177,8 @@ export interface Env {
   CSRF_HEADER_NAME: string;
   SESSION_IDLE_TTL_HOURS: number;
   SESSION_ABSOLUTE_TTL_DAYS: number;
+  SERVE_FRONTEND_DIST: boolean;
+  FRONTEND_DIST_DIR?: string;
 }
 
 export function parseEnv(rawProcessEnv: Record<string, string | undefined> = process.env): Env {
@@ -184,6 +192,7 @@ export function parseEnv(rawProcessEnv: Record<string, string | undefined> = pro
   const corsOrigins = parseCorsOrigins(data.CORS_ORIGIN, data.NODE_ENV);
   const trustProxyValue = parseTrustProxy(data.TRUST_PROXY);
   const cookieSecure = data.COOKIE_SECURE ?? data.NODE_ENV === 'production';
+  const serveFrontendDist = data.SERVE_FRONTEND ?? data.NODE_ENV === 'production';
 
   if (data.COOKIE_SAME_SITE === 'none' && !cookieSecure) {
     throw new Error('COOKIE_SECURE must be true when COOKIE_SAME_SITE is "none"');
@@ -213,6 +222,8 @@ export function parseEnv(rawProcessEnv: Record<string, string | undefined> = pro
     CSRF_HEADER_NAME: data.CSRF_HEADER_NAME,
     SESSION_IDLE_TTL_HOURS: data.SESSION_IDLE_TTL_HOURS,
     SESSION_ABSOLUTE_TTL_DAYS: data.SESSION_ABSOLUTE_TTL_DAYS,
+    SERVE_FRONTEND_DIST: serveFrontendDist,
+    FRONTEND_DIST_DIR: data.FRONTEND_DIST_DIR,
   };
 }
 

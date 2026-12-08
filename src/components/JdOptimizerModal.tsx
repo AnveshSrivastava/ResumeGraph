@@ -25,6 +25,7 @@ import type {
 import { resumeApi } from '../services/resumeApi';
 import { toApiDraftSnapshotForAnalysis } from '../utils/resumeAdapter';
 import { applySuggestionToDraft, evaluateSuggestionStatus } from '../utils/jdSuggestions';
+import { useAccessibleModal } from '../hooks/useAccessibleModal';
 
 interface JdOptimizerModalProps {
   isOpen: boolean;
@@ -113,6 +114,8 @@ export const JdOptimizerModal: React.FC<JdOptimizerModalProps> = ({
   onApplyDraft,
   onOpenAiOptCommit,
 }) => {
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+  useAccessibleModal(isOpen, onClose, dialogRef);
   const [jdText, setJdText] = React.useState<string>(PRESET_JDS[0].text);
   const [company, setCompany] = React.useState<string>(PRESET_JDS[0].company);
   const [jobTitle, setJobTitle] = React.useState<string>(PRESET_JDS[0].title);
@@ -321,7 +324,11 @@ export const JdOptimizerModal: React.FC<JdOptimizerModalProps> = ({
       aria-modal="true"
       aria-labelledby="jd-alignment-title"
     >
-      <div className="bg-[#FAF8F5] border border-[#121212] w-full max-w-6xl max-h-[92vh] flex flex-col shadow-[8px_8px_0px_0px_#121212] overflow-hidden">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="bg-[#FAF8F5] border border-[#121212] w-full max-w-6xl max-h-[92vh] flex flex-col shadow-[8px_8px_0px_0px_#121212] overflow-hidden"
+      >
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#121212] flex items-center justify-between bg-[#F4F1EA]">
           <div className="flex items-center gap-3">

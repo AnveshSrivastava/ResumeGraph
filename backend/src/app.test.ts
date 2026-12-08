@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -130,5 +133,73 @@ describe('Application Foundation & Security Safeguard Tests', () => {
     expect(res1.status).toBe(200);
     expect(res2.status).toBe(200);
     expect(sessionSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns 410 LEGACY_ENDPOINT_RETIRED for retired /api/gemini/* endpoints', async () => {
+    const res = await request(app).post('/api/gemini/analyze').send({ jd: 'test' });
+    expect(res.status).toBe(410);
+    expect(res.body.error.code).toBe('LEGACY_ENDPOINT_RETIRED');
+  });
+
+  it('serves built frontend dist/, sets strict CSP on HTML & API, returns JSON 404 for unknown /api routes, and suppresses DB errors in production health', async () => {
+    const tempDist = fs.mkdtempSync(path.join(os.tmpdir(), 'rf-dist-'));
+    try {
+      fs.mkdirSync(path.join(tempDist, 'assets'), { recursive: true });
+      fs.writeFileSync(
+        path.join(tempDist, 'index.html'),
+        '<!doctype html><html><body><div id="root">ResumeFlow SPA</div></body></html>',
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(tempDist, 'assets', 'main.js'),
+        'console.log("ok");',
+        'utf8'
+      );
+
+      const prodEnv = parseEnv({
+        NODE_ENV: 'production',
+        CORS_ORIGIN: 'https://app.resumeflow.io',
+        SERVE_FRONTEND: 'true',
+      });
+      const prodApp = createApp(prodEnv, { frontendDistDir: tempDist });
+
+      vi.spyOn(dbModule, 'checkDatabaseConnection').mockResolvedValueOnce({
+        connected: false,
+        error: 'ECONNREFUSED 10.0.0.5:5432',
+      });
+      const healthRes = await request(prodApp).get('/api/health');
+      expect(healthRes.status).toBe(200);
+      expect(healthRes.body.database).toEqual({ connected: false });
+      expect(healthRes.body.database.error).toBeUndefined();
+
+      // SPA HTML route gets strict CSP without unsafe-eval
+      const spaRes = await request(prodApp).get('/analytics');
+      expect(spaRes.status).toBe(200);
+      expect(spaRes.text).toContain('ResumeFlow SPA');
+      const csp = spaRes.headers['content-security-policy'];
+      expect(csp).toContain("script-src 'self'");
+      expect(csp).toContain("worker-src 'self' blob:");
+      expect(csp).not.toContain('unsafe-eval');
+      expect(spaRes.headers['x-frame-options']).toBe('DENY');
+
+      // Static JS asset gets immutable cache header and CSP
+      const assetRes = await request(prodApp).get('/assets/main.js');
+      expect(assetRes.status).toBe(200);
+      expect(assetRes.headers['cache-control']).toContain('immutable');
+      expect(assetRes.headers['content-security-policy']).toContain("default-src 'self'");
+
+      // Unknown API route MUST return JSON 404, NOT SPA HTML
+      const unknownApiRes = await request(prodApp).get('/api/nonexistent-endpoint');
+      expect(unknownApiRes.status).toBe(404);
+      expect(unknownApiRes.headers['content-type']).toMatch(/application\/json/);
+      expect(unknownApiRes.body.error.code).toBe('NOT_FOUND');
+
+      // Missing static asset path MUST return 404 JSON, NOT index.html
+      const missingAssetRes = await request(prodApp).get('/assets/does-not-exist.js');
+      expect(missingAssetRes.status).toBe(404);
+      expect(missingAssetRes.headers['content-type']).toMatch(/application\/json/);
+    } finally {
+      fs.rmSync(tempDist, { recursive: true, force: true });
+    }
   });
 });

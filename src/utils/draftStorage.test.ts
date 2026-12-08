@@ -4,6 +4,7 @@ import {
   buildDraftStorageKey,
   clearUnsavedDraft,
   clearUserDrafts,
+  hasAnyUserDrafts,
   loadUnsavedDraft,
   saveUnsavedDraft,
 } from './draftStorage';

@@ -11,6 +11,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { ResumeVersion, ResumeBranch } from '../types/resume';
+import { useAccessibleModal } from '../hooks/useAccessibleModal';
 
 interface VersionTreeModalProps {
   isOpen: boolean;
@@ -45,6 +46,8 @@ export const VersionTreeModal: React.FC<VersionTreeModalProps> = ({
   onCompareWithVersion,
   onCreateBranchFromVersion,
 }) => {
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+  useAccessibleModal(isOpen, onClose, dialogRef);
   const [selectedCommitId, setSelectedCommitId] = React.useState<string>(currentVersionId);
   const [isLoadingDetails, setIsLoadingDetails] = React.useState(false);
   const [pendingOverwriteAction, setPendingOverwriteAction] = React.useState<
@@ -132,7 +135,11 @@ export const VersionTreeModal: React.FC<VersionTreeModalProps> = ({
       aria-modal="true"
       aria-labelledby="version-tree-title"
     >
-      <div className="bg-[#FAF8F5] border border-[#121212] w-full max-w-5xl max-h-[90vh] flex flex-col shadow-[8px_8px_0px_0px_#121212] overflow-hidden">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="bg-[#FAF8F5] border border-[#121212] w-full max-w-5xl max-h-[90vh] flex flex-col shadow-[8px_8px_0px_0px_#121212] overflow-hidden"
+      >
         {/* Modal Header */}
         <div className="px-6 py-4 border-b border-[#121212] flex items-center justify-between bg-[#F4F1EA]">
           <div className="flex items-center gap-3">

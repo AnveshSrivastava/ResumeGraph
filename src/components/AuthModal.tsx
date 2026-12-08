@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Lock, Mail, User, UserCheck, AlertCircle, Loader2, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ApiError } from '../services/apiClient';
+import { useAccessibleModal } from '../hooks/useAccessibleModal';
 
 const PASSWORD_MIN_LENGTH = 12;
 const PASSWORD_MAX_LENGTH = 128;
@@ -45,6 +46,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
 }) => {
   const { login, register, authNotice, clearNotice } = useAuth();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useAccessibleModal(isOpen, onClose, dialogRef);
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
@@ -138,7 +141,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       aria-modal="true"
       aria-labelledby="auth-modal-title"
     >
-      <div className="bg-[#FAF8F5] border border-[#121212] w-full max-w-md p-6 shadow-[8px_8px_0px_0px_#121212] space-y-5">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="bg-[#FAF8F5] border border-[#121212] w-full max-w-md p-6 shadow-[8px_8px_0px_0px_#121212] space-y-5"
+      >
         <div className="flex items-center justify-between border-b border-[#121212] pb-3">
           <div className="flex items-center gap-2">
             <div className="p-1.5 bg-[#121212] text-[#F4F1EA]">

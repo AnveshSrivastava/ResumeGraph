@@ -15,7 +15,8 @@ const TestProbe: React.FC = () => {
       <span data-testid="user-email">{auth.user?.email ?? 'none'}</span>
       <span data-testid="notice">{auth.authNotice ?? 'none'}</span>
       <button onClick={() => void auth.logout()}>logout</button>
-      <button onClick={() => void auth.logoutAll()}>logoutAll</button>
+      <button onClick={() => void auth.logout({ clearLocalDrafts: true })}>logoutClear</button>
+      <button onClick={() => void auth.logoutAll({ clearLocalDrafts: true })}>logoutAllClear</button>
     </div>
   );
 };
@@ -49,19 +50,25 @@ describe('AuthContext', () => {
     expect(window.localStorage.length).toBe(0);
   });
 
-  it('clears ONLY current user drafts on logout/logoutAll and preserves other users and legacy localStorage', async () => {
+  it('preserves unsaved drafts on plain logout and clears ONLY current user drafts when explicitly requested', async () => {
     window.localStorage.setItem('resumeflow_branches', '["legacy"]');
     saveUnsavedDraft('u-alice', 'res-1', 'br-1', MASTER_RESUME_DATA);
     saveUnsavedDraft('u-bob', 'res-2', 'br-2', MASTER_RESUME_DATA);
 
-    vi.spyOn(authApi, 'me').mockResolvedValueOnce({
-      user: { id: 'u-alice', email: 'alice@example.com', fullName: 'Alice' },
-      csrfToken: 'csrf-a',
-      expiresAt: '2026-12-31T00:00:00.000Z',
-    });
-    vi.spyOn(authApi, 'logout').mockResolvedValueOnce();
+    vi.spyOn(authApi, 'me')
+      .mockResolvedValueOnce({
+        user: { id: 'u-alice', email: 'alice@example.com', fullName: 'Alice' },
+        csrfToken: 'csrf-a',
+        expiresAt: '2026-12-31T00:00:00.000Z',
+      })
+      .mockResolvedValueOnce({
+        user: { id: 'u-alice', email: 'alice@example.com', fullName: 'Alice' },
+        csrfToken: 'csrf-a2',
+        expiresAt: '2026-12-31T00:00:00.000Z',
+      });
+    vi.spyOn(authApi, 'logout').mockResolvedValue();
 
-    render(
+    const { unmount } = render(
       <AuthProvider>
         <TestProbe />
       </AuthProvider>
@@ -69,10 +76,24 @@ describe('AuthContext', () => {
 
     await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('authenticated'));
 
+    // Plain logout MUST NOT silently wipe unsaved drafts
     await act(async () => {
       screen.getByText('logout').click();
     });
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated'));
+    expect(loadUnsavedDraft('u-alice', 'res-1', 'br-1')).not.toBeNull();
+    unmount();
 
+    // Shared-device explicit erase removes ONLY Alice's drafts, preserving Bob's & legacy keys
+    render(
+      <AuthProvider>
+        <TestProbe />
+      </AuthProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('authenticated'));
+    await act(async () => {
+      screen.getByText('logoutClear').click();
+    });
     await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated'));
     expect(loadUnsavedDraft('u-alice', 'res-1', 'br-1')).toBeNull();
     expect(loadUnsavedDraft('u-bob', 'res-2', 'br-2')).not.toBeNull();

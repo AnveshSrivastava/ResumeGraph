@@ -1,50 +1,73 @@
 import React, { useState } from 'react';
 import { ResumeFlowBottomAnimation } from './ResumeFlowBottomAnimation';
 import {
+  AlertCircle,
+  CheckCircle2,
   Sparkles,
   GitBranch,
   GitCommit,
   GitMerge,
   ArrowRight,
-  CheckCircle2,
   Layers,
   Zap,
-  BookOpen,
   Briefcase,
   ShieldCheck,
   FileText,
   UserCheck,
-  ChevronRight,
   TrendingUp,
-  Cpu,
-  Star,
-  Globe,
-  Sliders,
-  Play
 } from 'lucide-react';
-import { MilestoneId } from '../config/milestone';
 
 interface LandingPageProps {
   isAuthenticated?: boolean;
+  authNotice?: string | null;
+  onDismissNotice?: () => void;
   onReturnToWorkspace?: () => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
-  onOpenResearch: () => void;
-  milestone?: MilestoneId;
-  onOpenMilestoneInfo?: () => void;
 }
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   isAuthenticated = false,
+  authNotice = null,
+  onDismissNotice,
   onReturnToWorkspace,
   onOpenAuth,
-  onOpenResearch,
-  milestone = 'showcase-1',
-  onOpenMilestoneInfo
 }) => {
   const [activeInteractiveTab, setActiveInteractiveTab] = useState<'branch' | 'diff' | 'ats'>('branch');
 
   return (
     <div className="min-h-screen bg-[#F4F1EA] text-[#121212] flex flex-col selection:bg-[#121212] selection:text-[#F4F1EA]">
+      {authNotice && (
+        <div
+          role="alert"
+          className="bg-[#FFF8E6] border-b border-[#946B12] px-4 md:px-8 py-2.5 text-xs text-[#78350F] flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 font-medium">
+            <AlertCircle className="w-4 h-4 shrink-0 text-[#946B12]" />
+            <span>
+              {authNotice} Unsaved local drafts remain cached for this browser and recover automatically after signing back in.
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenAuth('login')}
+              className="px-3 py-1 bg-[#121212] text-[#F4F1EA] font-sans font-bold text-[10px] uppercase tracking-wider cursor-pointer"
+            >
+              Sign In Again
+            </button>
+            {onDismissNotice && (
+              <button
+                type="button"
+                onClick={onDismissNotice}
+                className="underline font-mono text-[10px] cursor-pointer"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Masthead Header */}
       <header className="border-b border-[#121212] bg-[#FAF8F5] px-4 md:px-8 py-3.5 sticky top-0 z-30">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
@@ -55,17 +78,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-sans text-[8px] font-bold uppercase tracking-[0.3em] text-[#121212]/60">
-                  EST. 2026 // EDITION I
+                  EST. 2026 // VERSION-CONTROLLED RESUME ENGINE
                 </span>
-                {onOpenMilestoneInfo && (
-                  <button
-                    onClick={onOpenMilestoneInfo}
-                    className="font-mono text-[9px] uppercase px-1.5 py-0.2 bg-[#264634] text-[#FAF8F5] font-semibold tracking-wider hover:bg-[#1b3225] transition-colors flex items-center gap-1 cursor-pointer"
-                  >
-                    <Layers className="w-2.5 h-2.5 text-[#E5C378]" />
-                    <span>Showcase 1 Demo</span>
-                  </button>
-                )}
+                <span className="font-mono text-[9px] uppercase px-1.5 py-0.2 bg-[#264634] text-[#FAF8F5] font-semibold tracking-wider inline-flex items-center gap-1">
+                  <Layers className="w-2.5 h-2.5 text-[#E5C378]" />
+                  <span>PostgreSQL DAG</span>
+                </span>
               </div>
               <h1 className="font-serif-display text-xl font-bold tracking-tight text-[#121212]">
                 ResumeFlow
@@ -74,24 +92,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            {onOpenMilestoneInfo && (
-              <button
-                onClick={onOpenMilestoneInfo}
-                className="hidden md:flex items-center gap-1.5 text-xs font-sans font-bold uppercase tracking-wider text-[#264634] hover:text-[#121212] px-3 py-1.5 border border-[#264634]/40 hover:border-[#121212] bg-[#FAF8F5] transition-all shadow-[1px_1px_0px_0px_#121212] cursor-pointer"
-              >
-                <Layers className="w-3.5 h-3.5 text-[#264634]" />
-                <span>Milestone Scope</span>
-              </button>
-            )}
-
-            <button
-              onClick={onOpenResearch}
-              className="hidden sm:flex items-center gap-1.5 text-xs font-sans font-bold uppercase tracking-wider text-[#121212]/80 hover:text-[#121212] px-3 py-1.5 border border-[#121212]/30 hover:border-[#121212] bg-[#FAF8F5] transition-all shadow-[1px_1px_0px_0px_#121212]"
-            >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>Research Thesis</span>
-            </button>
-
             {isAuthenticated && onReturnToWorkspace ? (
               <button
                 onClick={onReturnToWorkspace}
@@ -143,8 +143,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           {/* Subheading */}
           <p className="font-editorial-body text-base sm:text-lg md:text-xl text-[#121212]/80 max-w-2xl mx-auto italic leading-relaxed">
-            One master career truth. Specialized role branches (AI/ML, Systems, Management).
-            Grounded ATS keyword alignment without hallucinations, and 4-level semantic diffing.
+            PostgreSQL-backed resume DAG branching, three-way semantic merging, evidence-grounded JD alignment,
+            PDF/DOCX import review, immutable application provenance, and empirical analytics.
           </p>
 
           {/* Primary Action Buttons */}

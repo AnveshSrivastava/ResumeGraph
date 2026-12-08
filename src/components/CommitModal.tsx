@@ -2,6 +2,7 @@ import React from 'react';
 import { X, GitCommit, AlertTriangle, RefreshCw, GitFork } from 'lucide-react';
 import { ResumeData, ResumeVersion, ResumeBranch } from '../types/resume';
 import { computeSemanticDiff } from '../utils/diffEngine';
+import { useAccessibleModal } from '../hooks/useAccessibleModal';
 
 interface CommitModalProps {
   isOpen: boolean;
@@ -39,6 +40,8 @@ export const CommitModal: React.FC<CommitModalProps> = ({
 }) => {
   const [message, setMessage] = React.useState('');
   const [category, setCategory] = React.useState<'feat' | 'fix' | 'refactor' | 'ai-opt'>('feat');
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+  useAccessibleModal(isOpen, onClose, dialogRef);
 
   const diff = React.useMemo(() => {
     return computeSemanticDiff(
@@ -87,7 +90,11 @@ export const CommitModal: React.FC<CommitModalProps> = ({
       aria-modal="true"
       aria-labelledby="commit-modal-title"
     >
-      <div className="bg-[#FAF8F5] border border-[#121212] w-full max-w-2xl max-h-[90vh] flex flex-col shadow-[8px_8px_0px_0px_#121212] overflow-hidden">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="bg-[#FAF8F5] border border-[#121212] w-full max-w-2xl max-h-[90vh] flex flex-col shadow-[8px_8px_0px_0px_#121212] overflow-hidden"
+      >
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#121212] flex items-center justify-between bg-[#F4F1EA]">
           <div className="flex items-center gap-3">

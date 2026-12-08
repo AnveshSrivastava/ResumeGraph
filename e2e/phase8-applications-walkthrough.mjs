@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
-import express from 'express';
 import { chromium } from 'playwright';
 import { createApp } from '../backend/src/app';
 import { PdfExtractor } from '../backend/src/services/extraction/pdf.extractor';
@@ -55,8 +54,8 @@ async function run() {
   const envCfg = hostEnv(baseUrl);
 
   const passwordService = new PasswordService();
-  const sessionService = new SessionService(db, envCfg.SESSION_TTL_SECONDS);
-  const authService = new AuthService(db, passwordService, sessionService, envCfg);
+  const sessionService = new SessionService(db);
+  const authService = new AuthService(db, passwordService, sessionService);
   const resumeService = new ResumeService(db);
   const jdAnalysisService = new JdAnalysisService(db);
   const applicationService = new ApplicationService(db);
@@ -67,16 +66,11 @@ async function run() {
     resumeService,
     jdAnalysisService,
     applicationService,
+    serveFrontendDist: true,
+    frontendDistDir: distDir,
   });
 
-  const hostApp = express();
-  hostApp.use(express.static(distDir));
-  hostApp.use(apiApp);
-  hostApp.get(/^(?!\/api(?:\/|$)).*/, (_req, res) => {
-    res.sendFile(distIndex);
-  });
-
-  const server = http.createServer(hostApp);
+  const server = http.createServer(apiApp);
   await new Promise((resolve) => server.listen(portHolder.port, '127.0.0.1', resolve));
 
   const browser = await chromium.launch({ headless: true });

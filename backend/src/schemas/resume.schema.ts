@@ -51,10 +51,48 @@ export const personalInfoSchema = z.object({
   location: z.string().optional(),
 });
 
+export const MAX_RESUME_URL_LEN = 2048;
+
+const EXPLICIT_URI_SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
+const ALLOWED_EXPLICIT_URI_SCHEMES = new Set(['http', 'https', 'mailto']);
+
+/**
+ * Rejects dangerous URI schemes (javascript:, data:, vbscript:, file:, blob:) before persistence
+ * while permitting valid http(s)/mailto URLs and bare host/path links.
+ */
+export function isSafeResumeUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MAX_RESUME_URL_LEN) return false;
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return false;
+
+  const compact = trimmed.replace(/[\s]+/g, '');
+  const schemeMatch = compact.match(EXPLICIT_URI_SCHEME_RE);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    return ALLOWED_EXPLICIT_URI_SCHEMES.has(scheme);
+  }
+  return true;
+}
+
+export const safeRequiredResumeUrlSchema = z
+  .string()
+  .min(1, 'URL is required')
+  .max(MAX_RESUME_URL_LEN, `URL must not exceed ${MAX_RESUME_URL_LEN} characters`)
+  .refine(isSafeResumeUrl, 'URL must use http:, https:, mailto:, or a safe web address');
+
+export const safeOptionalResumeUrlSchema = z
+  .string()
+  .max(MAX_RESUME_URL_LEN, `URL must not exceed ${MAX_RESUME_URL_LEN} characters`)
+  .refine(
+    (val) => val.trim() === '' || isSafeResumeUrl(val),
+    'URL must use http:, https:, mailto:, or a safe web address'
+  )
+  .optional();
+
 export const storedLinkItemSchema = z.object({
   id: storedIdSchema,
-  label: z.string().min(1, 'Link label is required'),
-  url: z.string().min(1, 'URL is required'),
+  label: z.string().min(1, 'Link label is required').max(128),
+  url: safeRequiredResumeUrlSchema,
 });
 
 export const storedExperienceItemSchema = z.object({
@@ -90,15 +128,15 @@ export const storedProjectItemSchema = z.object({
   name: z.string().min(1, 'Project name is required'),
   tagline: z.string().optional(),
   role: z.string().optional(),
-  url: z.string().optional(),
-  githubUrl: z.string().optional(),
+  url: safeOptionalResumeUrlSchema,
+  githubUrl: safeOptionalResumeUrlSchema,
   startDate: z.string().optional(),
   endDate: z.string().optional(),
   isCurrent: z.boolean().default(false),
   description: z.string().optional(),
-  highlights: z.array(z.string()).default([]),
-  technologies: z.array(z.string()).default([]),
-  metrics: z.array(z.string()).default([]),
+  highlights: z.array(z.string()).max(50).default([]),
+  technologies: z.array(z.string()).max(100).default([]),
+  metrics: z.array(z.string()).max(50).default([]),
 });
 
 export const storedSkillItemSchema = z.object({
@@ -110,7 +148,7 @@ export const storedSkillItemSchema = z.object({
 export const storedSkillCategorySchema = z.object({
   id: storedIdSchema,
   category: z.string().min(1, 'Category name is required'),
-  skills: z.array(storedSkillItemSchema).default([]),
+  skills: z.array(storedSkillItemSchema).max(100).default([]),
 });
 
 export const storedCertificationItemSchema = z.object({
@@ -119,7 +157,7 @@ export const storedCertificationItemSchema = z.object({
   issuer: z.string().optional(),
   issueDate: z.string().optional(),
   expiryDate: z.string().optional(),
-  url: z.string().optional(),
+  url: safeOptionalResumeUrlSchema,
   credentialId: z.string().optional(),
 });
 
@@ -137,8 +175,8 @@ export const storedPublicationItemSchema = z.object({
   title: z.string().min(1, 'Publication title is required'),
   publisher: z.string().optional(),
   date: z.string().optional(),
-  url: z.string().optional(),
-  authors: z.array(z.string()).default([]),
+  url: safeOptionalResumeUrlSchema,
+  authors: z.array(z.string()).max(50).default([]),
 });
 
 export const storedCustomEntryItemSchema = z.object({

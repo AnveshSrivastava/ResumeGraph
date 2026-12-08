@@ -3,6 +3,7 @@ import { AlertCircle, GitCommit, Loader2, ShieldCheck, X } from 'lucide-react';
 import type { ApiCommitEntity, ApiJobApplicationSummary } from '../types/api';
 import type { ResumeData } from '../types/resume';
 import { ResumePreview } from './ResumePreview';
+import { useAccessibleModal } from '../hooks/useAccessibleModal';
 
 interface SubmittedResumeModalProps {
   resumeId: string;
@@ -64,6 +65,9 @@ export const SubmittedResumeModal: React.FC<SubmittedResumeModalProps> = ({
     return () => controller.abort();
   }, [resumeId, application.id, application.commitId, onFetchCommitSnapshot]);
 
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+  useAccessibleModal(true, onClose, dialogRef);
+
   return (
     <div
       className="fixed inset-0 z-50 bg-[#121212]/75 backdrop-blur-sm flex items-center justify-center p-4 print-modal-root"
@@ -71,7 +75,11 @@ export const SubmittedResumeModal: React.FC<SubmittedResumeModalProps> = ({
       aria-modal="true"
       aria-labelledby="submitted-resume-modal-title"
     >
-      <div className="bg-[#FAF8F5] border border-[#121212] shadow-[8px_8px_0px_0px_#121212] w-full max-w-6xl h-[92vh] flex flex-col overflow-hidden print-modal-root">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="bg-[#FAF8F5] border border-[#121212] shadow-[8px_8px_0px_0px_#121212] w-full max-w-6xl h-[92vh] flex flex-col overflow-hidden print-modal-root"
+      >
         {/* Modal Chrome Header (Explicitly hidden in @media print) */}
         <div className="no-print print:hidden px-5 py-3.5 border-b border-[#121212] bg-[#F4F1EA] flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5">

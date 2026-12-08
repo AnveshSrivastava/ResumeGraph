@@ -11,7 +11,9 @@
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "verify:live-ai": "tsx scripts/verify-live-ai.ts",
+    "benchmark:load": "tsx scripts/benchmark-load.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.122.0",

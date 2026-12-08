@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
-import express from 'express';
 import { chromium } from 'playwright';
 import { createApp } from '../backend/src/app';
 import { PdfExtractor } from '../backend/src/services/extraction/pdf.extractor';
@@ -74,7 +73,6 @@ async function run() {
   };
 
   // Start ephemeral single-origin server hosting built dist/ + real backend /api/*
-  const app = express();
   const tempEnv = parseEnv({
     ...process.env,
     NODE_ENV: 'test',
@@ -88,8 +86,8 @@ async function run() {
   });
 
   const passwordService = new PasswordService();
-  const sessionService = new SessionService(db, tempEnv.SESSION_TTL_SECONDS);
-  const authService = new AuthService(db, passwordService, sessionService, tempEnv);
+  const sessionService = new SessionService(db);
+  const authService = new AuthService(db, passwordService, sessionService);
   const resumeService = new ResumeService(db);
   const jdAnalysisService = new JdAnalysisService(db);
   const ingestionService = new ResumeIngestionService(
@@ -103,19 +101,11 @@ async function run() {
     resumeService,
     resumeIngestionService: ingestionService,
     jdAnalysisService,
+    serveFrontendDist: true,
+    frontendDistDir: distDir,
   });
 
-  app.use('/api', (req, res, next) => {
-    // Re-attach original /api prefix and forward to backendApp
-    req.url = `/api${req.url === '/' ? '' : req.url}`;
-    backendApp(req, res, next);
-  });
-  app.use(express.static(distDir));
-  app.get('*', (_req, res) => {
-    res.sendFile(distIndex);
-  });
-
-  const server = http.createServer(app);
+  const server = http.createServer(backendApp);
   await new Promise((resolve) => server.listen(4179, '127.0.0.1', resolve));
   const baseUrl = 'http://127.0.0.1:4179';
 

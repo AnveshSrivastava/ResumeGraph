@@ -19,6 +19,7 @@ describe('Environment Validation & Security Configuration', () => {
     expect(cfg.ANTHROPIC_MODEL).toBe('claude-haiku-4-5');
     expect(cfg.AI_REQUEST_TIMEOUT_MS).toBe(20000);
     expect(cfg.AI_RATE_LIMIT_MAX).toBe(15);
+    expect(cfg.SERVE_FRONTEND_DIST).toBe(false);
   });
 
   it('requires explicit CORS_ORIGIN in production and defaults COOKIE_SECURE to true', () => {
@@ -40,6 +41,7 @@ describe('Environment Validation & Security Configuration', () => {
     ]);
     expect(prod.TRUST_PROXY_VALUE).toBe(1);
     expect(prod.COOKIE_SECURE).toBe(true);
+    expect(prod.SERVE_FRONTEND_DIST).toBe(true);
     expect(prod.COOKIE_DOMAIN).toBe('.resumeflow.io');
     expect(prod.CSRF_HEADER_NAME).toBe('x-csrf-token');
   });

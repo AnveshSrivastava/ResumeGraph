@@ -640,4 +640,31 @@ describe('AnalyticsService Deterministic Aggregation Unit Tests', () => {
       'experience',
     ]);
   });
+
+  it('flags exceeds_inline_diff_limit and returns null section modification rates above MAX_ANALYTICS_INLINE_DIFF_COMMITS without silent truncation', () => {
+    const brMain = makeBranch('b-main', 'main', 'Main', 'c1000', true);
+    const rootSnap = baseSnapshot();
+    const commits: CommitSelect[] = [
+      makeCommit('c0', 'b-main', 'initial', rootSnap, '2026-01-01T00:00:00Z'),
+    ];
+    const parents: CommitParentSelect[] = [];
+    for (let i = 1; i <= 1000; i++) {
+      const ts = new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString();
+      commits.push(makeCommit(`c${i}`, 'b-main', 'feat', rootSnap, ts));
+      parents.push({
+        resumeId: brMain.resumeId,
+        commitId: `c${i}`,
+        parentCommitId: `c${i - 1}`,
+        position: 0,
+      });
+    }
+
+    expect(commits.length).toBe(1001);
+    const evolution = computeResumeEvolution([brMain], commits, parents);
+    expect(evolution.totalCommits).toBe(1001);
+    expect(evolution.sectionModificationFrequencyStatus).toBe('exceeds_inline_diff_limit');
+    expect(evolution.analyzedEditingCommitsCount).toBe(0);
+    expect(evolution.excludedCommitCounts.missingParent).toBe(0);
+    expect(evolution.sectionModificationFrequency.every((s) => s.modificationRatePercent === null)).toBe(true);
+  });
 });
