@@ -4,6 +4,7 @@ import { STRUCTURING_SYSTEM_PROMPT, buildStructuringUserPrompt } from './prompts
 import {
   createResumeDataInputSchema,
   assignResumeDataIds,
+  MAX_AI_INPUT_TEXT_CHARS,
   resumeDataSchema,
 } from '../../schemas/resume.schema';
 import { CreateResumeDataInput, ResumeData } from '../../types/resume';
@@ -120,7 +121,15 @@ export class ResumeStructurer {
    */
   async structureResumeText(rawText: string): Promise<ResumeData> {
     if (!rawText || rawText.trim().length === 0) {
-      throw new AppError('Resume text cannot be empty', 400);
+      throw new AppError('Resume text cannot be empty', 400, undefined, 'EMPTY_DOCUMENT');
+    }
+    if (rawText.length > MAX_AI_INPUT_TEXT_CHARS) {
+      throw new AppError(
+        `Resume text exceeds maximum AI structuring payload of ${MAX_AI_INPUT_TEXT_CHARS} characters`,
+        400,
+        undefined,
+        'AI_INPUT_TOO_LARGE'
+      );
     }
 
     const systemPrompt = STRUCTURING_SYSTEM_PROMPT;

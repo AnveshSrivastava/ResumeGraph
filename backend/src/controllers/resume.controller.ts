@@ -7,6 +7,7 @@ import { JdAnalysisService, jdAnalysisService } from '../services/jdAnalysis.ser
 import { createJdAnalysisRequestSchema } from '../schemas/jdAnalysis.schema';
 import {
   createResumeRequestSchema,
+  idempotencyKeySchema,
   structureResumeRequestSchema,
   uuidParamSchema,
 } from '../schemas/resume.schema';
@@ -42,11 +43,29 @@ export function createResumeController(
   return {
     ingestResumeHandler: async (
       req: Request,
+      _res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      try {
+        requireAuthenticatedUserId(req);
+        throw new AppError(
+          'Legacy immediate-persistence /api/resumes/ingest has been retired. Use POST /api/resumes/import/preview followed by POST /api/resumes after explicit user review.',
+          410,
+          undefined,
+          'LEGACY_ENDPOINT_RETIRED'
+        );
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    previewImportHandler: async (
+      req: Request,
       res: Response,
       next: NextFunction
     ): Promise<void> => {
       try {
-        const userId = requireAuthenticatedUserId(req);
+        requireAuthenticatedUserId(req);
 
         if (!req.file) {
           throw new AppError(
@@ -55,19 +74,22 @@ export function createResumeController(
           );
         }
 
-        const ingested = await ingestionSvc.ingestResume(
-          userId,
+        const parsed = await ingestionSvc.parseResumeUpload(
           req.file.buffer,
           req.file.originalname,
           req.file.mimetype
         );
 
-        res.status(201).json({
+        res.status(200).json({
           success: true,
-          data: ingested,
+          data: parsed,
         });
       } catch (error) {
         next(error);
+      } finally {
+        if (req.file) {
+          req.file.buffer = Buffer.alloc(0);
+        }
       }
     },
 
@@ -113,6 +135,10 @@ export function createResumeController(
         });
       } catch (error) {
         next(error);
+      } finally {
+        if (req.file) {
+          req.file.buffer = Buffer.alloc(0);
+        }
       }
     },
 
@@ -124,6 +150,38 @@ export function createResumeController(
       try {
         const userId = requireAuthenticatedUserId(req);
         const validated = createResumeRequestSchema.parse(req.body);
+        const rawIdempotencyHeader = req.header('Idempotency-Key');
+
+        if (rawIdempotencyHeader !== undefined) {
+          const parsedKey = idempotencyKeySchema.safeParse(rawIdempotencyHeader);
+          if (!parsedKey.success) {
+            throw new AppError(
+              parsedKey.error.issues[0]?.message ?? 'Invalid Idempotency-Key header',
+              400,
+              parsedKey.error.issues,
+              'INVALID_IDEMPOTENCY_KEY'
+            );
+          }
+
+          const { graph, replayed } = await resSvc.createResumeIdempotent(
+            userId,
+            validated.title,
+            validated.data,
+            validated.initialCommitMessage,
+            parsedKey.data
+          );
+
+          if (replayed) {
+            res.setHeader('Idempotent-Replay', 'true');
+          }
+          res.status(replayed ? 200 : 201).json({
+            success: true,
+            data: graph,
+            ...(replayed ? { replayed: true } : {}),
+          });
+          return;
+        }
+
         const result = await resSvc.createResume(
           userId,
           validated.title,
@@ -509,6 +567,7 @@ export function createResumeController(
 const defaultController = createResumeController();
 
 export const ingestResumeHandler = defaultController.ingestResumeHandler;
+export const previewImportHandler = defaultController.previewImportHandler;
 export const structureResumeHandler = defaultController.structureResumeHandler;
 export const uploadResumeHandler = defaultController.uploadResumeHandler;
 export const createResumeHandler = defaultController.createResumeHandler;

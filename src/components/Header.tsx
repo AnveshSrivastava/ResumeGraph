@@ -103,7 +103,7 @@ export const Header: React.FC<HeaderProps> = ({
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   return (
-    <header className="border-b border-[#121212] bg-[#F4F1EA] sticky top-0 z-40 px-4 md:px-8 py-3.5 transition-all">
+    <header className="no-print print:hidden border-b border-[#121212] bg-[#F4F1EA] sticky top-0 z-40 px-4 md:px-8 py-3.5 transition-all">
       <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
         {/* Brand & Project Identity */}
         <div className="flex items-center gap-3">

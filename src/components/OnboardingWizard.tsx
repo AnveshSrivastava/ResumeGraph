@@ -25,6 +25,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { ResumeData, SkillCategory } from '../types/resume';
+import { setLinksAndProjectProfile } from '../utils/resumeAdapter';
 
 interface OnboardingWizardProps {
   initialFullName?: string;
@@ -76,10 +77,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [bullet2, setBullet2] = useState('');
   const [bullet3, setBullet3] = useState('');
 
-  // Skills
-  const [languagesInput, setLanguagesInput] = useState('TypeScript, JavaScript, Python, SQL');
-  const [frameworksInput, setFrameworksInput] = useState('React, Next.js, Node.js, Express, Tailwind CSS');
-  const [toolsInput, setToolsInput] = useState('Git, Docker, AWS, PostgreSQL, Redis');
+  // Skills (user-entered; left empty unless filled so nothing is fabricated)
+  const [languagesInput, setLanguagesInput] = useState('');
+  const [frameworksInput, setFrameworksInput] = useState('');
+  const [toolsInput, setToolsInput] = useState('');
 
   // Quick preset roles
   const rolePresets = [
@@ -102,106 +103,128 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
   const handleFinish = async () => {
     setSubmitError(null);
-    setIsSaving(true);
-    const chosenRole = primaryBranchRole === 'Custom Specialization...' ? customBranchRole || 'Software Engineer' : primaryBranchRole;
-    const finalFullName = fullName.trim() || 'Candidate Name';
-    const finalTitle = targetTitle.trim() || chosenRole;
+    const trimmedName = fullName.trim();
+    if (!trimmedName) {
+      setSubmitError('Full Name is required before creating your resume.');
+      setCurrentStep(1);
+      return;
+    }
 
-    // Parse skills into categories
-    const languages = languagesInput.split(',').map(s => s.trim()).filter(Boolean);
-    const frameworks = frameworksInput.split(',').map(s => s.trim()).filter(Boolean);
-    const tools = toolsInput.split(',').map(s => s.trim()).filter(Boolean);
+    setIsSaving(true);
+    const chosenRole =
+      primaryBranchRole === 'Custom Specialization...'
+        ? customBranchRole.trim() || 'General'
+        : primaryBranchRole;
+    const finalFullName = trimmedName;
+    const finalTitle = targetTitle.trim();
+
+    // Parse only user-supplied skills (never fabricate unentered skill categories)
+    const languages = languagesInput.split(',').map((s) => s.trim()).filter(Boolean);
+    const frameworks = frameworksInput.split(',').map((s) => s.trim()).filter(Boolean);
+    const tools = toolsInput.split(',').map((s) => s.trim()).filter(Boolean);
 
     const skillCategories: SkillCategory[] = [
-      {
-        id: 'cat-languages',
-        categoryName: 'Languages & Core',
-        skills: languages.map(l => ({ name: l, level: 'Proficient' }))
-      },
-      {
-        id: 'cat-frameworks',
-        categoryName: 'Frameworks & Libraries',
-        skills: frameworks.map(f => ({ name: f, level: 'Proficient' }))
-      },
-      {
-        id: 'cat-tools',
-        categoryName: 'Infrastructure & Tools',
-        skills: tools.map(t => ({ name: t, level: 'Proficient' }))
-      }
+      ...(languages.length > 0
+        ? [
+            {
+              id: 'cat-languages',
+              categoryName: 'Languages & Core',
+              skills: languages.map((l) => ({ name: l })),
+            },
+          ]
+        : []),
+      ...(frameworks.length > 0
+        ? [
+            {
+              id: 'cat-frameworks',
+              categoryName: 'Frameworks & Libraries',
+              skills: frameworks.map((f) => ({ name: f })),
+            },
+          ]
+        : []),
+      ...(tools.length > 0
+        ? [
+            {
+              id: 'cat-tools',
+              categoryName: 'Infrastructure & Tools',
+              skills: tools.map((t) => ({ name: t })),
+            },
+          ]
+        : []),
     ];
 
-    // Build experience list
-    const experienceList = company.trim()
-      ? [
-          {
-            id: `exp-${Date.now()}`,
-            company: company.trim(),
-            role: role.trim() || finalTitle,
-            location: jobLocation.trim() || location.trim() || 'Remote',
-            startDate: startDate.trim() || '2023',
-            endDate: isCurrentJob ? 'Present' : (endDate.trim() || '2025'),
-            current: isCurrentJob,
-            bullets: [bullet1, bullet2, bullet3].filter(b => b.trim().length > 0),
-            techStack: frameworks.slice(0, 3)
-          }
-        ]
-      : [];
+    // Build experience list ONLY if user provided company or role
+    const experienceList =
+      company.trim() || role.trim()
+        ? [
+            {
+              id: `exp-${Date.now()}`,
+              company: company.trim() || 'Organization',
+              role: role.trim() || finalTitle || 'Role',
+              location: jobLocation.trim(),
+              startDate: startDate.trim(),
+              endDate: isCurrentJob ? 'Present' : endDate.trim(),
+              current: isCurrentJob,
+              bullets: [bullet1, bullet2, bullet3].map((b) => b.trim()).filter(Boolean),
+              techStack: [],
+            },
+          ]
+        : [];
+
+    const initialLinks = [
+      ...(website.trim() ? [{ id: 'link-website', label: 'Website', url: website.trim() }] : []),
+      ...(github.trim() ? [{ id: 'link-github', label: 'GitHub', url: github.trim() }] : []),
+      ...(linkedin.trim() ? [{ id: 'link-linkedin', label: 'LinkedIn', url: linkedin.trim() }] : []),
+    ];
+
+    const baseProfile = {
+      fullName: finalFullName,
+      title: finalTitle,
+      email: email.trim(),
+      phone: phone.trim(),
+      location: location.trim(),
+    };
+    const syncedLinks = setLinksAndProjectProfile(baseProfile, initialLinks);
 
     const newResume: ResumeData = {
       id: `resume-${Date.now()}`,
       versionId: 'v1-initial',
       branchId: 'main',
-      profile: {
-        fullName: finalFullName,
-        title: finalTitle,
-        email: email.trim() || 'candidate@example.com',
-        phone: phone.trim() || '+1 (555) 123-4567',
-        location: location.trim() || 'San Francisco, CA',
-        linkedin: linkedin.trim() || undefined,
-        github: github.trim() || undefined,
-        website: website.trim() || undefined
-      },
+      profile: syncedLinks.profile,
+      links: syncedLinks.links,
       summary: {
-        text: summaryText.trim() || `${finalTitle} focused on building resilient systems and clean architectures.`,
-        toneFocus: 'Impact-driven'
+        text: summaryText.trim(),
       },
       experience: experienceList,
-      education: [
-        {
-          id: `edu-${Date.now()}`,
-          institution: 'University of Technology',
-          degree: 'B.S. in Computer Science',
-          fieldOfStudy: 'Computer Science',
-          location: location.trim() || 'San Francisco, CA',
-          startDate: '2019',
-          endDate: '2023',
-          coursework: ['Data Structures', 'Distributed Systems', 'Algorithms']
-        }
-      ],
-      projects: [
-        {
-          id: `proj-${Date.now()}`,
-          name: 'Core Application Engine',
-          tagline: 'High-performance system architecture',
-          bullets: ['Engineered scalable microservices processing high transaction throughput.', 'Implemented CI/CD automation reducing deployment cycles.'],
-          techStack: languages.slice(0, 3)
-        }
-      ],
+      education: [],
+      projects: [],
       skillCategories,
       certifications: [],
       achievements: [],
       publications: [],
-      sectionOrder: ['summary', 'experience', 'projects', 'skills', 'education', 'certifications', 'achievements', 'publications'],
+      customSections: [],
+      sectionOrder: [
+        'summary',
+        'links',
+        'experience',
+        'projects',
+        'skills',
+        'education',
+        'certifications',
+        'achievements',
+        'publications',
+      ],
       visibleSections: {
         summary: true,
+        links: true,
         experience: true,
         projects: true,
         skills: true,
         education: true,
         certifications: true,
         achievements: true,
-        publications: true
-      }
+        publications: true,
+      },
     };
 
     try {

@@ -16,6 +16,7 @@ import type {
   ApiMergeExecuteRequest,
   ApiMergePreviewRequest,
   ApiMergePreviewResult,
+  ApiParsedResumeImport,
   ApiRestoreCommitRequest,
   ApiResumeData,
   ApiResumeHistoryGraph,
@@ -148,24 +149,43 @@ export function createResumeApi(client: ApiClient = apiClient) {
       );
     },
 
-    createResume(request: ApiCreateResumeRequest): Promise<ApiResumeWithGraph> {
-      return client.post<ApiResumeWithGraph>('/api/resumes', request);
+    createResume(
+      request: ApiCreateResumeRequest,
+      options?: { idempotencyKey?: string; signal?: AbortSignal }
+    ): Promise<ApiResumeWithGraph> {
+      return client.post<ApiResumeWithGraph>('/api/resumes', request, {
+        ...(options?.idempotencyKey
+          ? { headers: { 'Idempotency-Key': options.idempotencyKey } }
+          : {}),
+        ...(options?.signal ? { signal: options.signal } : {}),
+      });
     },
 
-    ingestResumeFile(file: File): Promise<ApiResumeWithGraph> {
+    previewResumeImport(
+      file: File,
+      options?: { signal?: AbortSignal }
+    ): Promise<ApiParsedResumeImport> {
       const formData = new FormData();
       formData.append('resume', file);
-      return client.post<ApiResumeWithGraph>('/api/resumes/ingest', formData);
+      return client.post<ApiParsedResumeImport>('/api/resumes/import/preview', formData, {
+        ...(options?.signal ? { signal: options.signal } : {}),
+      });
     },
 
-    extractResumeFile(file: File): Promise<ApiExtractedDocument> {
+    extractResumeFile(file: File, options?: { signal?: AbortSignal }): Promise<ApiExtractedDocument> {
       const formData = new FormData();
       formData.append('resume', file);
-      return client.post<ApiExtractedDocument>('/api/resumes/upload', formData);
+      return client.post<ApiExtractedDocument>('/api/resumes/upload', formData, {
+        ...(options?.signal ? { signal: options.signal } : {}),
+      });
     },
 
-    structureResumeText(text: string): Promise<ApiResumeData> {
-      return client.post<ApiResumeData>('/api/resumes/structure', { text });
+    structureResumeText(text: string, options?: { signal?: AbortSignal }): Promise<ApiResumeData> {
+      return client.post<ApiResumeData>(
+        '/api/resumes/structure',
+        { text },
+        { ...(options?.signal ? { signal: options.signal } : {}) }
+      );
     },
 
     deleteResume(resumeId: string): Promise<void> {

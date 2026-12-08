@@ -1,6 +1,13 @@
 import { eq, and, isNull, desc, asc, inArray } from 'drizzle-orm';
 import { db } from '../config/db';
-import { resumes, branches, commits, commitParents } from '../db/schema';
+import {
+  resumes,
+  branches,
+  commits,
+  commitParents,
+  resumeCreationIdempotency,
+} from '../db/schema';
+import { sha256CanonicalJson } from '../utils/canonicalJson';
 import {
   BranchEntity,
   CommitCategory,
@@ -54,6 +61,22 @@ function isBranchNameUniqueViolation(error: unknown): boolean {
   }
   return (
     errObj.cause?.code === '23505' && errObj.cause?.constraint === 'branches_resume_id_name_uidx'
+  );
+}
+
+function isCreationIdempotencyUniqueViolation(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const errObj = error as {
+    code?: unknown;
+    constraint?: unknown;
+    cause?: { code?: unknown; constraint?: unknown };
+  };
+  const code = errObj.code ?? errObj.cause?.code;
+  const constraint = errObj.constraint ?? errObj.cause?.constraint;
+  return (
+    code === '23505' &&
+    (constraint === 'resume_creation_idempotency_user_id_idempotency_key_pk' ||
+      constraint === 'resume_creation_idempotency_pkey')
   );
 }
 
@@ -140,6 +163,94 @@ export class ResumeService {
   }
 
   /**
+   * Durable PostgreSQL-backed idempotent resume creation.
+   * Replaying the same (userId, idempotencyKey) with identical payload returns the original graph;
+   * reusing the same key with a different payload rejects with 409 IDEMPOTENCY_KEY_CONFLICT.
+   */
+  async createResumeIdempotent(
+    userId: string,
+    title: string,
+    dataInput: CreateResumeDataInput,
+    initialCommitMessage = 'Initial commit',
+    idempotencyKey?: string
+  ): Promise<{ graph: ResumeWithGraph; replayed: boolean }> {
+    assertValidUuid(userId, 'userId');
+    if (!idempotencyKey) {
+      const graph = await this.createResume(userId, title, dataInput, initialCommitMessage);
+      return { graph, replayed: false };
+    }
+
+    const normalizedKey = idempotencyKey.trim();
+    const requestHash = sha256CanonicalJson({
+      title,
+      data: dataInput,
+      initialCommitMessage,
+    });
+
+    const resolveExistingIdempotency = async (): Promise<{
+      graph: ResumeWithGraph;
+      replayed: boolean;
+    } | null> => {
+      const [existing] = await this.database
+        .select()
+        .from(resumeCreationIdempotency)
+        .where(
+          and(
+            eq(resumeCreationIdempotency.userId, userId),
+            eq(resumeCreationIdempotency.idempotencyKey, normalizedKey)
+          )
+        )
+        .limit(1);
+
+      if (!existing) return null;
+
+      if (existing.requestHash !== requestHash) {
+        throw new AppError(
+          'Idempotency key has already been used for a different resume creation payload.',
+          409,
+          undefined,
+          'IDEMPOTENCY_KEY_CONFLICT'
+        );
+      }
+
+      const existingGraph = await this.getResumeById(existing.resumeId, userId);
+      if (!existingGraph) {
+        throw new AppError(
+          'The resume originally created with this idempotency key no longer exists.',
+          409,
+          undefined,
+          'IDEMPOTENCY_RESOURCE_DELETED'
+        );
+      }
+      return { graph: existingGraph, replayed: true };
+    };
+
+    const fastHit = await resolveExistingIdempotency();
+    if (fastHit) return fastHit;
+
+    const fullResumeData = assignResumeDataIds(dataInput);
+    try {
+      const graph = await this.persistNewResumeGraph(
+        userId,
+        title,
+        fullResumeData,
+        initialCommitMessage,
+        {
+          idempotencyKey: normalizedKey,
+          requestHash,
+        }
+      );
+      return { graph, replayed: false };
+    } catch (error) {
+      if (isCreationIdempotencyUniqueViolation(error)) {
+        const concurrentHit = await resolveExistingIdempotency();
+        if (concurrentHit) return concurrentHit;
+      }
+      throw error;
+    }
+  }
+
+  /**
    * Transactionally persists a pre-validated ResumeData snapshot as a new resume,
    * creating the `main` branch and initial root commit atomically.
    */
@@ -147,7 +258,8 @@ export class ResumeService {
     userId: string,
     title: string,
     data: ResumeData,
-    initialCommitMessage = 'Initial commit'
+    initialCommitMessage = 'Initial commit',
+    idempotency?: { idempotencyKey: string; requestHash: string }
   ): Promise<ResumeWithGraph> {
     assertValidUuid(userId, 'userId');
     const validatedData = resumeDataSchema.parse(data);
@@ -160,6 +272,15 @@ export class ResumeService {
           title,
         })
         .returning();
+
+      if (idempotency) {
+        await tx.insert(resumeCreationIdempotency).values({
+          userId,
+          idempotencyKey: idempotency.idempotencyKey,
+          requestHash: idempotency.requestHash,
+          resumeId: insertedResume.id,
+        });
+      }
 
       const [mainBranch] = await tx
         .insert(branches)

@@ -215,7 +215,10 @@ export type UpdateLinkInput = Partial<Omit<LinkItem, 'id'>> & { id?: string };
 export type UpdateExperienceInput = Partial<Omit<ExperienceItem, 'id'>> & { id?: string };
 export type UpdateEducationInput = Partial<Omit<EducationItem, 'id'>> & { id?: string };
 export type UpdateProjectInput = Partial<Omit<ProjectItem, 'id'>> & { id?: string };
-export type UpdateSkillItemInput = Partial<Omit<SkillItem, 'id'>> & { id?: string };
+export type UpdateSkillItemInput = Partial<Omit<SkillItem, 'id' | 'level'>> & {
+  id?: string;
+  level?: SkillLevel | null;
+};
 export type UpdateSkillCategoryInput = {
   id?: string;
   category?: string;

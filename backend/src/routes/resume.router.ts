@@ -40,14 +40,22 @@ export function createResumeRouter(
   // Enforce session authentication and CSRF/Origin protection BEFORE Multer buffering or handlers
   resumeRouter.use('/resumes', requireAuth, requireCsrfAndOrigin);
 
-  // End-to-end Ingestion: Auth -> CSRF -> Multer -> Extract -> Structure -> Persist
-  resumeRouter.post('/resumes/ingest', uploadResumeMiddleware, controller.ingestResumeHandler);
+  // Legacy immediate-persistence ingestion retired permanently (returns 410 LEGACY_ENDPOINT_RETIRED)
+  resumeRouter.post('/resumes/ingest', controller.ingestResumeHandler);
+
+  // Ephemeral Extraction + AI Structuring Review Preview (Auth -> CSRF -> AI RateLimit -> Multer -> Parse)
+  resumeRouter.post(
+    '/resumes/import/preview',
+    aiRateLimiter,
+    uploadResumeMiddleware,
+    controller.previewImportHandler
+  );
 
   // Upload & extract raw text from PDF / DOCX
   resumeRouter.post('/resumes/upload', uploadResumeMiddleware, controller.uploadResumeHandler);
 
   // AI Structuring from raw text
-  resumeRouter.post('/resumes/structure', controller.structureResumeHandler);
+  resumeRouter.post('/resumes/structure', aiRateLimiter, controller.structureResumeHandler);
 
   // CRUD operations
   resumeRouter.post('/resumes', controller.createResumeHandler);

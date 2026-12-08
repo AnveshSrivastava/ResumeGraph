@@ -5,7 +5,7 @@ import App from './App';
 import { AuthProvider } from './context/AuthContext';
 import { authApi } from './services/authApi';
 import { resumeApi } from './services/resumeApi';
-import { ApiResumeWithGraph } from './types/api';
+import { ApiCommitEntity, ApiResumeWithGraph } from './types/api';
 import { MASTER_RESUME_DATA } from './data/initialData';
 import { buildDraftStorageKey, saveUnsavedDraft } from './utils/draftStorage';
 import { ApiError } from './services/apiClient';
@@ -185,7 +185,9 @@ describe('Protected App Integration Workflow', () => {
     fireEvent.click(summaryTab);
     const summaryTextarea = screen.getByDisplayValue('Unsaved edited summary from cache');
     fireEvent.change(summaryTextarea, { target: { value: 'Fresh local unsaved edit' } });
-    await waitFor(() => expect(screen.getByText(/UNSAVED LOCAL DRAFT/i)).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getAllByText(/UNSAVED LOCAL DRAFT/i).length).toBeGreaterThan(0)
+    );
 
     // Delete current resume from header dropdown -> transitions cleanly to OnboardingWizard when 0 remain
     fireEvent.click(screen.getByTitle(/Switch active PostgreSQL resume/i));
@@ -226,7 +228,9 @@ describe('Protected App Integration Workflow', () => {
     fireEvent.change(screen.getByDisplayValue('Saved Alpha summary'), {
       target: { value: 'Unsaved Alpha Edit' },
     });
-    await waitFor(() => expect(screen.getByText(/UNSAVED LOCAL DRAFT/i)).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getAllByText(/UNSAVED LOCAL DRAFT/i).length).toBeGreaterThan(0)
+    );
 
     // Switch to Resume B -> must show clean Saved Beta summary and SYNCED status
     fireEvent.click(screen.getByTitle(/Switch active PostgreSQL resume/i));
@@ -266,7 +270,17 @@ describe('Protected App Integration Workflow', () => {
     vi.spyOn(resumeApi, 'listResumes')
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([aliceGraph.resume]);
-    const ingestSpy = vi.spyOn(resumeApi, 'ingestResumeFile').mockResolvedValueOnce(aliceGraph);
+    const previewSpy = vi.spyOn(resumeApi, 'previewResumeImport').mockResolvedValueOnce({
+      fileName: 'alice.pdf',
+      mimeType: 'application/pdf',
+      characterCount: 42,
+      extractedText: 'Alice\nSoftware Engineer',
+      suggestedTitle: 'Alice Resume',
+      draft: aliceGraph.headCommit.snapshot,
+      unmappedLines: [],
+      warnings: [],
+    });
+    const createSpy = vi.spyOn(resumeApi, 'createResume').mockResolvedValueOnce(aliceGraph);
     vi.spyOn(authApi, 'logout').mockResolvedValueOnce();
 
     const { unmount } = render(
@@ -279,13 +293,23 @@ describe('Protected App Integration Workflow', () => {
       expect(screen.getByText(/Building Your Personal Resume Engine/i)).toBeInTheDocument()
     );
 
-    // Import PDF file during onboarding
+    // Import PDF file during onboarding -> opens isolated ImportReviewModal WITHOUT persisting yet
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     const pdfFile = new File(['%PDF-1.4'], 'alice.pdf', { type: 'application/pdf' });
     fireEvent.change(fileInput, { target: { files: [pdfFile] } });
 
-    await waitFor(() => expect(ingestSpy).toHaveBeenCalledWith(pdfFile));
-    await waitFor(() => expect(screen.getByText(/UNSAVED LOCAL DRAFT/i)).toBeInTheDocument());
+    await waitFor(() => expect(previewSpy).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByText(/Review Structured Import: alice.pdf/i)).toBeInTheDocument()
+    );
+    expect(createSpy).not.toHaveBeenCalled();
+
+    // Explicit confirm persists via createResume with stable Idempotency-Key
+    fireEvent.click(screen.getByRole('button', { name: /Confirm & Save Resume/i }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getAllByText(/UNSAVED LOCAL DRAFT/i).length).toBeGreaterThan(0)
+    );
 
     // Logout Alice -> clears Alice's drafts while preserving Bob's
     fireEvent.click(screen.getByTitle(/Profile & Workspace Settings/i));
@@ -478,7 +502,9 @@ describe('Protected App Integration Workflow', () => {
     fireEvent.change(screen.getByDisplayValue('Initial summary'), {
       target: { value: 'Alice local draft edit' },
     });
-    await waitFor(() => expect(screen.getByText(/UNSAVED LOCAL DRAFT/i)).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getAllByText(/UNSAVED LOCAL DRAFT/i).length).toBeGreaterThan(0)
+    );
 
     // Open CommitModal -> first attempt hits 409 STALE_HEAD
     fireEvent.click(screen.getByRole('button', { name: /Commit \*/i }));
@@ -610,7 +636,9 @@ describe('Protected App Integration Workflow', () => {
     fireEvent.change(screen.getByDisplayValue('C1 base summary'), {
       target: { value: 'Unsaved work on C1' },
     });
-    await waitFor(() => expect(screen.getByText(/UNSAVED LOCAL DRAFT/i)).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getAllByText(/UNSAVED LOCAL DRAFT/i).length).toBeGreaterThan(0)
+    );
 
     // Open History Graph -> Load into Draft -> triggers Unsaved Local Draft Protection confirmation; cancelling keeps edit!
     fireEvent.click(screen.getByTitle(/Open Version History Graph/i));
@@ -1663,5 +1691,127 @@ describe('Protected App Integration Workflow', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByText(/StaleDelayedCompanyFromA/i)).toBeNull();
     expect(screen.queryByText('99%')).toBeNull();
+  });
+
+  it('Phase 7: preserves workspace & unsaved drafts on import cancel, preserves raw text on AI failure, and toggles Draft vs Immutable Commit in Preview without mutating draft', async () => {
+    const userId = 'u-p7-1';
+    const commit1Graph = makeGraph(
+      userId,
+      'res-p7',
+      'br-p7',
+      'Systems Engineer',
+      'Original committed summary.'
+    );
+    const historicalCommit: ApiCommitEntity = {
+      ...commit1Graph.headCommit,
+      id: 'commit-p7-old',
+      message: 'Earlier baseline commit',
+      snapshot: {
+        ...commit1Graph.headCommit.snapshot,
+        summary: 'Historical baseline summary only.',
+      },
+    };
+
+    vi.spyOn(authApi, 'me').mockResolvedValueOnce({
+      user: { id: userId, email: 'p7@example.com', fullName: 'Ada User' },
+      csrfToken: 'csrf-p7',
+      expiresAt: '2026-12-31T00:00:00.000Z',
+    });
+    vi.spyOn(resumeApi, 'listResumes').mockResolvedValueOnce([commit1Graph.resume]);
+    vi.spyOn(resumeApi, 'getResume').mockResolvedValueOnce(commit1Graph);
+    vi.spyOn(resumeApi, 'getHistory').mockResolvedValueOnce({
+      resume: commit1Graph.resume,
+      branches: commit1Graph.branches,
+      rootCommitId: historicalCommit.id,
+      commits: [
+        {
+          id: commit1Graph.headCommit.id,
+          resumeId: 'res-p7',
+          branchId: 'br-p7',
+          parentCommitIds: [historicalCommit.id],
+          message: commit1Graph.headCommit.message,
+          category: 'feat',
+          schemaVersion: 2,
+          entityCounts: { experience: 0, projects: 0, skills: 0, education: 0 },
+          createdAt: commit1Graph.headCommit.createdAt,
+        },
+        {
+          id: historicalCommit.id,
+          resumeId: 'res-p7',
+          branchId: 'br-p7',
+          parentCommitIds: [],
+          message: historicalCommit.message,
+          category: 'initial',
+          schemaVersion: 2,
+          entityCounts: { experience: 0, projects: 0, skills: 0, education: 0 },
+          createdAt: historicalCommit.createdAt,
+        },
+      ],
+    });
+    const getCommitSpy = vi.spyOn(resumeApi, 'getCommit').mockResolvedValueOnce(historicalCommit);
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText(/PostgreSQL Record:/i)).toBeInTheDocument());
+
+    // Make an unsaved local edit to summary
+    fireEvent.click(screen.getByRole('button', { name: /Executive Summary/i }));
+    const summaryBox = document.getElementById('resume-summary-textarea') as HTMLTextAreaElement;
+    fireEvent.change(summaryBox, { target: { value: 'Unsaved local draft edit MUST survive!' } });
+    await waitFor(() =>
+      expect(screen.getAllByText(/UNSAVED LOCAL DRAFT/i).length).toBeGreaterThan(0)
+    );
+
+    // Trigger import where extraction succeeds but AI provider is unconfigured -> shows raw text + retry/manual fallback
+    vi.spyOn(resumeApi, 'previewResumeImport').mockRejectedValueOnce(
+      new ApiError(503, 'AI_PROVIDER_UNCONFIGURED', 'Anthropic API key is not configured.', {
+        extractionSucceeded: true,
+        extractedText: 'Preserved raw resume text for manual review',
+        pageCount: 1,
+      })
+    );
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(['%PDF-1.4'], 'new-cv.pdf', { type: 'application/pdf' });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    await waitFor(() =>
+      expect(screen.getByText(/Text Extracted, AI Structuring Failed/i)).toBeInTheDocument()
+    );
+    expect(screen.getByText(/Preserved raw resume text for manual review/i)).toBeInTheDocument();
+
+    // Cancel import -> active resume and unsaved draft remain untouched!
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel$/i }));
+    await waitFor(() =>
+      expect(screen.queryByText(/Text Extracted, AI Structuring Failed/i)).toBeNull()
+    );
+    expect(
+      (document.getElementById('resume-summary-textarea') as HTMLTextAreaElement).value
+    ).toBe('Unsaved local draft edit MUST survive!');
+
+    // Open Preview -> shows Working Draft initially, then switch to Immutable Commit and load historical commit without mutating draft
+    fireEvent.click(screen.getByRole('button', { name: /^Preview$/i }));
+    expect(screen.getByText(/Unsaved local draft edit MUST survive!/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Immutable Commit/i }));
+    expect(screen.getByText(/Original committed summary\./i)).toBeInTheDocument();
+
+    const commitSelect = screen.getByLabelText(/Select immutable commit snapshot to preview/i);
+    fireEvent.change(commitSelect, { target: { value: historicalCommit.id } });
+    await waitFor(() => expect(getCommitSpy).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByText(/Historical baseline summary only\./i)).toBeInTheDocument()
+    );
+
+    // Return to Editor -> working draft is STILL completely intact!
+    fireEvent.click(screen.getByRole('button', { name: /^Editor$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Executive Summary/i }));
+    expect(
+      (document.getElementById('resume-summary-textarea') as HTMLTextAreaElement).value
+    ).toBe('Unsaved local draft edit MUST survive!');
   });
 });

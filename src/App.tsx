@@ -11,6 +11,10 @@ import { SemanticDiffViewer } from './components/SemanticDiffViewer';
 import { SemanticMergeModal } from './components/SemanticMergeModal';
 import { DraftRecoveryModal } from './components/DraftRecoveryModal';
 import { JdOptimizerModal } from './components/JdOptimizerModal';
+import {
+  ImportReviewModal,
+  type ImportReviewModalState,
+} from './components/ImportReviewModal';
 import { ResearchInsightsModal } from './components/ResearchInsightsModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { LandingPage } from './components/LandingPage';
@@ -28,6 +32,7 @@ import {
   fromApiStructuralDiff,
   toApiCreateResumeInput,
   toApiUpdateResumeInput,
+  validateResumeForPersistence,
 } from './utils/resumeAdapter';
 import {
   clearUnsavedDraft,
@@ -36,6 +41,8 @@ import {
 } from './utils/draftStorage';
 import type { MilestoneId } from './config/milestone';
 import type {
+  ApiCommitEntity,
+  ApiCreateResumeRequest,
   ApiDraftRecoveryPreviewResult,
   ApiMergePreviewResult,
   ApiMergeResolution,
@@ -132,6 +139,10 @@ export default function App() {
   const [isDraftRecoveryModalOpen, setIsDraftRecoveryModalOpen] = useState(false);
   const [diffFromCommitId, setDiffFromCommitId] = useState<string | null>(null);
   const [diffToCommitId, setDiffToCommitId] = useState<string | null>(null);
+  const [importReviewState, setImportReviewState] = useState<ImportReviewModalState>({
+    status: 'closed',
+  });
+  const importAbortRef = React.useRef<AbortController | null>(null);
 
   const applyGraphToWorkspace = useCallback(
     (
@@ -408,6 +419,13 @@ export default function App() {
     if (isDraftBaseOutdated) {
       setIsDraftRecoveryModalOpen(true);
       return;
+    }
+    if (draftResume) {
+      const validationErrors = validateResumeForPersistence(draftResume);
+      if (validationErrors.length > 0) {
+        setWorkspaceError(validationErrors.join(' '));
+        return;
+      }
     }
     setCommitDefaultCategory(defaultCategory);
     setCommitModalError(null);
@@ -898,23 +916,93 @@ export default function App() {
 
   const handleImportResumeFile = async (file: File) => {
     if (!user) return;
+    importAbortRef.current?.abort();
+    const controller = new AbortController();
+    importAbortRef.current = controller;
+
+    setWorkspaceError(null);
+    setWorkspaceStatusMsg(null);
+    setImportReviewState({ status: 'parsing', fileName: file.name });
+
+    try {
+      const preview = await resumeApi.previewResumeImport(file, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setImportReviewState({ status: 'parsed', preview });
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        return;
+      }
+      if (err instanceof ApiError) {
+        const details = (err.details ?? {}) as {
+          extractionSucceeded?: boolean;
+          extractedText?: string;
+          pageCount?: number;
+        };
+        if (details.extractionSucceeded && typeof details.extractedText === 'string') {
+          setImportReviewState({
+            status: 'ai_failed_extracted',
+            fileName: file.name,
+            extractedText: details.extractedText,
+            pageCount: details.pageCount,
+            errorCode: err.code,
+            errorMessage: err.message,
+          });
+          return;
+        }
+      }
+      setImportReviewState({
+        status: 'error',
+        fileName: file.name,
+        errorMessage:
+          err instanceof ApiError
+            ? err.message
+            : 'Failed to extract and preview resume document.',
+      });
+    }
+  };
+
+  const handleCancelImportReview = () => {
+    importAbortRef.current?.abort();
+    importAbortRef.current = null;
+    setImportReviewState({ status: 'closed' });
+  };
+
+  const handleRetryImportStructuring = async (extractedText: string, fileName: string) => {
+    const structured = await resumeApi.structureResumeText(extractedText);
+    const candidateName = structured.personalInfo.fullName?.trim();
+    setImportReviewState({
+      status: 'parsed',
+      preview: {
+        fileName,
+        mimeType: 'text/plain',
+        characterCount: extractedText.length,
+        extractedText,
+        suggestedTitle: candidateName ? `${candidateName} Resume` : 'Untitled Resume',
+        draft: structured,
+        unmappedLines: [],
+        warnings: [],
+      },
+    });
+  };
+
+  const handleConfirmImportReview = async (
+    payload: ApiCreateResumeRequest,
+    idempotencyKey: string
+  ) => {
+    if (!user) return;
     setIsMutating(true);
     setWorkspaceError(null);
     setWorkspaceStatusMsg(null);
     try {
-      const ingestedGraph = await resumeApi.ingestResumeFile(file);
+      const createdGraph = await resumeApi.createResume(payload, { idempotencyKey });
       const [refreshedList, history] = await Promise.all([
         resumeApi.listResumes(),
-        resumeApi.getHistory(ingestedGraph.resume.id).catch(() => null),
+        resumeApi.getHistory(createdGraph.resume.id).catch(() => null),
       ]);
       setResumeList(refreshedList);
-      applyGraphToWorkspace(ingestedGraph, user.id, { history });
-      setWorkspaceStatusMsg(`Imported "${ingestedGraph.resume.title}" into PostgreSQL.`);
-    } catch (err) {
-      const msg =
-        err instanceof ApiError ? err.message : 'Failed to import and structure resume file.';
-      setWorkspaceError(msg);
-      throw err;
+      applyGraphToWorkspace(createdGraph, user.id, { history });
+      setImportReviewState({ status: 'closed' });
+      setWorkspaceStatusMsg(`Imported "${createdGraph.resume.title}" into PostgreSQL.`);
     } finally {
       setIsMutating(false);
     }
@@ -933,6 +1021,12 @@ export default function App() {
     const trimmedTitle = newResumeTitle.trim();
     if (!trimmedTitle) {
       setWorkspaceError('Please provide a title for the new resume.');
+      return;
+    }
+
+    const validationErrors = validateResumeForPersistence(draftResume);
+    if (validationErrors.length > 0) {
+      setWorkspaceError(validationErrors.join(' '));
       return;
     }
 
@@ -1072,6 +1166,14 @@ export default function App() {
           currentMilestone={milestone}
           onSelectMilestone={setMilestone}
         />
+
+        <ImportReviewModal
+          state={importReviewState}
+          isSubmitting={isMutating}
+          onClose={handleCancelImportReview}
+          onRetryStructuring={handleRetryImportStructuring}
+          onConfirmImport={handleConfirmImportReview}
+        />
       </div>
     );
   }
@@ -1118,6 +1220,14 @@ export default function App() {
           currentMilestone={milestone}
           onSelectMilestone={setMilestone}
         />
+
+        <ImportReviewModal
+          state={importReviewState}
+          isSubmitting={isMutating}
+          onClose={handleCancelImportReview}
+          onRetryStructuring={handleRetryImportStructuring}
+          onConfirmImport={handleConfirmImportReview}
+        />
       </div>
     );
   }
@@ -1151,7 +1261,7 @@ export default function App() {
 
   // 4. Protected Main Workspace (PostgreSQL-backed)
   return (
-    <div className="min-h-screen flex flex-col bg-[#F4F1EA] text-[#121212] font-sans selection:bg-[#121212] selection:text-[#F4F1EA]">
+    <div className="min-h-screen flex flex-col bg-[#F4F1EA] text-[#121212] font-sans selection:bg-[#121212] selection:text-[#F4F1EA] print-flow-root">
       <Header
         userName={user.fullName}
         userEmail={user.email}
@@ -1197,7 +1307,7 @@ export default function App() {
       />
 
       {/* Explicit Saved PostgreSQL Data vs Unsaved Draft Status Bar */}
-      <div className="border-b border-[#121212] bg-[#FAF8F5] px-4 md:px-8 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="no-print print:hidden border-b border-[#121212] bg-[#FAF8F5] px-4 md:px-8 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex items-center gap-2.5 flex-wrap">
           <span className="font-sans font-bold uppercase tracking-[0.15em] text-[10px] text-[#121212]/60">
             PostgreSQL Record:
@@ -1320,7 +1430,7 @@ export default function App() {
       {workspaceError && (
         <div
           role="alert"
-          className="border-b border-[#991B1B] bg-[#FEF2F2] px-4 md:px-8 py-2 text-xs text-[#991B1B] flex items-center justify-between"
+          className="no-print print:hidden border-b border-[#991B1B] bg-[#FEF2F2] px-4 md:px-8 py-2 text-xs text-[#991B1B] flex items-center justify-between"
         >
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -1339,7 +1449,7 @@ export default function App() {
       {workspaceStatusMsg && !workspaceError && (
         <div
           role="status"
-          className="border-b border-[#264634]/30 bg-[#ECFDF5] px-4 md:px-8 py-1.5 text-xs text-[#264634] flex items-center justify-between"
+          className="no-print print:hidden border-b border-[#264634]/30 bg-[#ECFDF5] px-4 md:px-8 py-1.5 text-xs text-[#264634] flex items-center justify-between"
         >
           <span>{workspaceStatusMsg}</span>
           <button
@@ -1353,7 +1463,7 @@ export default function App() {
       )}
 
       {/* Main View Container */}
-      <main className="flex-1 flex flex-col overflow-hidden">
+      <main className="flex-1 flex flex-col overflow-hidden print-flow-root">
         {activeView === 'editor' && (
           <ResumeEditor
             resumeData={draftResume}
@@ -1364,9 +1474,17 @@ export default function App() {
 
         {activeView === 'preview' && (
           <ResumePreview
-            resumeData={draftResume}
+            resumeId={activeGraph.resume.id}
             branchName={currentBranch.name}
-            versionId={currentVersion.id.slice(0, 8)}
+            draftResumeData={draftResume}
+            draftBaseCommitId={draftBaseCommitId}
+            hasUnknownDraftBase={hasUnknownDraftBase}
+            hasUncommittedChanges={hasUncommittedChanges}
+            headCommit={activeGraph.headCommit}
+            versions={versions}
+            onFetchCommitSnapshot={async (commitId, signal): Promise<ApiCommitEntity> =>
+              resumeApi.getCommit(activeGraph.resume.id, commitId, { signal })
+            }
           />
         )}
 
@@ -1408,16 +1526,18 @@ export default function App() {
         )}
       </main>
 
-      <RobotCompanion
-        userName={user.fullName}
-        currentView={activeView}
-        activeBranch={currentBranch.name}
-        onOpenJdModal={() => setIsJdModalOpen(true)}
-        onOpenCommitModal={() => openCommitModal('feat')}
-        onOpenBranchManager={() => handleOpenBranchManager()}
-        onOpenOnboarding={() => setIsOnboardingGuideOpen(true)}
-        onNavigateLanding={() => setAppMode('landing')}
-      />
+      <div className="no-print print:hidden">
+        <RobotCompanion
+          userName={user.fullName}
+          currentView={activeView}
+          activeBranch={currentBranch.name}
+          onOpenJdModal={() => setIsJdModalOpen(true)}
+          onOpenCommitModal={() => openCommitModal('feat')}
+          onOpenBranchManager={() => handleOpenBranchManager()}
+          onOpenOnboarding={() => setIsOnboardingGuideOpen(true)}
+          onNavigateLanding={() => setAppMode('landing')}
+        />
+      </div>
 
       <CommitModal
         isOpen={isCommitModalOpen}
@@ -1606,6 +1726,14 @@ export default function App() {
         onClose={() => setIsMilestoneModalOpen(false)}
         currentMilestone={milestone}
         onSelectMilestone={setMilestone}
+      />
+
+      <ImportReviewModal
+        state={importReviewState}
+        isSubmitting={isMutating}
+        onClose={handleCancelImportReview}
+        onRetryStructuring={handleRetryImportStructuring}
+        onConfirmImport={handleConfirmImportReview}
       />
     </div>
   );

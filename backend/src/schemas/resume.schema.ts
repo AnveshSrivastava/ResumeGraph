@@ -6,6 +6,7 @@ import {
   CustomSection,
   ResumeData,
   SkillCategory,
+  SkillItem,
   UpdateResumeDataInput,
 } from '../types/resume';
 import { AppError } from '../middlewares/errorHandler';
@@ -446,7 +447,10 @@ export const updateProjectInputSchema = storedProjectItemSchema
 export const updateSkillItemInputSchema = storedSkillItemSchema
   .omit({ id: true })
   .partial()
-  .extend({ id: z.string().optional() })
+  .extend({
+    id: z.string().optional(),
+    level: z.union([skillLevelSchema, z.null()]).optional(),
+  })
   .strict();
 
 export const updateSkillCategoryInputSchema = z
@@ -510,11 +514,26 @@ export const updateResumeDataInputSchema = z
   })
   .strict();
 
+export const MAX_AI_INPUT_TEXT_CHARS = 60_000;
+
 export const structureResumeRequestSchema = z
   .object({
-    text: z.string().min(1, 'Resume text is required'),
+    text: z
+      .string()
+      .min(1, 'Resume text is required')
+      .max(
+        MAX_AI_INPUT_TEXT_CHARS,
+        `Resume text exceeds maximum allowed length of ${MAX_AI_INPUT_TEXT_CHARS} characters`
+      ),
   })
   .strict();
+
+export const idempotencyKeySchema = z
+  .string()
+  .trim()
+  .min(8, 'Idempotency-Key must be at least 8 characters')
+  .max(128, 'Idempotency-Key must not exceed 128 characters')
+  .regex(/^[A-Za-z0-9._:-]+$/, 'Idempotency-Key contains invalid characters');
 
 // ============================================================================
 // BACKEND-OWNED ID GENERATION & NORMALIZATION HELPERS
@@ -795,11 +814,18 @@ export function normalizeResumeDataForUpdate(
       skills: mapCollectionById(
         catUpdate.skills,
         foundCat.skills,
-        (foundSkill, skillUpdate) => ({
-          ...foundSkill,
-          ...skillUpdate,
-          id: foundSkill.id,
-        }),
+        (foundSkill, skillUpdate) => {
+          const nextSkill: SkillItem = {
+            id: foundSkill.id,
+            name: skillUpdate.name ?? foundSkill.name,
+          };
+          const resolvedLevel =
+            skillUpdate.level === null ? undefined : (skillUpdate.level ?? foundSkill.level);
+          if (resolvedLevel !== undefined) {
+            nextSkill.level = resolvedLevel;
+          }
+          return nextSkill;
+        },
         (newSkill, sIdx) => {
           const validated = createSkillItemInputSchema.parse(newSkill);
           return {

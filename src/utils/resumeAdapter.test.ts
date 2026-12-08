@@ -3,8 +3,12 @@ import { API_CORE_SECTION_KEYS, ApiResumeWithGraph } from '../types/api';
 import { MASTER_RESUME_DATA } from '../data/initialData';
 import {
   fromApiResumeGraph,
+  setLinksAndProjectProfile,
   toApiCreateResumeInput,
+  toApiDraftSnapshotForAnalysis,
   toApiUpdateResumeInput,
+  updateConvenienceProfileLink,
+  validateResumeForPersistence,
 } from './resumeAdapter';
 
 describe('resumeAdapter', () => {
@@ -281,5 +285,72 @@ describe('resumeAdapter', () => {
     expect(updatePayload.skillCategories![0].skills![0].id).toBe('sk-uuid-1');
     expect(updatePayload.skillCategories![0].skills![1].id).toBeUndefined();
     expect(updatePayload.sectionOrder).toContain('custom:custom-uuid-1');
+  });
+
+  it('supports duplicate link labels, link rename, deletion, reorder, and UUID preservation via authoritative links[]', () => {
+    const graphWithDupLinks = JSON.parse(JSON.stringify(sampleBackendGraph)) as ApiResumeWithGraph;
+    graphWithDupLinks.headCommit.snapshot.links = [
+      { id: 'link-gh-1', label: 'GitHub', url: 'https://github.com/alex' },
+      { id: 'link-gh-2', label: 'GitHub', url: 'https://github.com/alex-oss' },
+      { id: 'link-blog', label: 'Blog', url: 'https://alex.dev/blog' },
+    ];
+
+    const { resumeData } = fromApiResumeGraph(graphWithDupLinks);
+    // Reorder: move Blog first, rename second GitHub -> "OSS GitHub", delete first GitHub
+    const nextLinks = [
+      resumeData.links![2],
+      { ...resumeData.links![1], label: 'OSS GitHub' },
+    ];
+    const synced = setLinksAndProjectProfile(resumeData.profile, nextLinks);
+    const updated = { ...resumeData, links: synced.links, profile: synced.profile };
+
+    const updatePayload = toApiUpdateResumeInput(
+      updated,
+      graphWithDupLinks.headCommit.snapshot
+    );
+
+    expect(updatePayload.links).toEqual([
+      { id: 'link-blog', label: 'Blog', url: 'https://alex.dev/blog' },
+      { id: 'link-gh-2', label: 'OSS GitHub', url: 'https://github.com/alex-oss' },
+    ]);
+
+    // Convenience update modifies first GitHub link via projection while retaining its UUID
+    const convUpdated = updateConvenienceProfileLink(
+      resumeData,
+      'github',
+      'https://github.com/alex-new'
+    );
+    expect(convUpdated.links![0]).toEqual({
+      id: 'link-gh-1',
+      label: 'GitHub',
+      url: 'https://github.com/alex-new',
+    });
+    expect(convUpdated.links![1].url).toBe('https://github.com/alex-oss');
+  });
+
+  it('emits level: null when clearing an existing skill level, maps grade in draft snapshot, and validates incomplete drafts before persistence', () => {
+    const { resumeData } = fromApiResumeGraph(sampleBackendGraph);
+    resumeData.skillCategories[0].skills[0].level = null;
+
+    const updatePayload = toApiUpdateResumeInput(
+      resumeData,
+      sampleBackendGraph.headCommit.snapshot
+    );
+    expect(updatePayload.skillCategories![0].skills![0]).toEqual({
+      id: 'sk-uuid-1',
+      name: 'Go',
+      level: null,
+    });
+
+    const draftSnap = toApiDraftSnapshotForAnalysis(resumeData);
+    expect(draftSnap.education[0].grade).toBe('3.95');
+
+    const incompleteDraft = {
+      ...resumeData,
+      experience: [{ ...resumeData.experience[0], company: '' }],
+    };
+    const errors = validateResumeForPersistence(incompleteDraft);
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors[0]).toMatch(/company/i);
   });
 });

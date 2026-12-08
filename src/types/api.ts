@@ -320,6 +320,19 @@ export interface ApiExtractedDocument {
   mimeType: string;
   text: string;
   characterCount: number;
+  pageCount?: number;
+}
+
+export interface ApiParsedResumeImport {
+  fileName: string;
+  mimeType: string;
+  characterCount: number;
+  pageCount?: number;
+  extractedText: string;
+  suggestedTitle: string;
+  draft: ApiResumeData;
+  unmappedLines: string[];
+  warnings: string[];
 }
 
 export interface ApiCommitEntityCounts {
@@ -367,8 +380,9 @@ export interface ApiUpdateProjectInput extends Partial<Omit<ApiProjectItem, 'id'
 }
 
 export interface ApiUpdateSkillItemInput
-  extends Partial<Omit<ApiSkillItem, 'id'>> {
+  extends Partial<Omit<ApiSkillItem, 'id' | 'level'>> {
   id?: string;
+  level?: ApiSkillLevel | null;
 }
 
 export interface ApiUpdateSkillCategoryInput {

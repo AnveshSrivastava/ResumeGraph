@@ -47,7 +47,7 @@ describe('apiClient', () => {
     const fd = new FormData();
     fd.append('resume', new Blob(['pdf-bytes'], { type: 'application/pdf' }), 'resume.pdf');
 
-    await client.post('/api/resumes/ingest', fd);
+    await client.post('/api/resumes/import/preview', fd);
     const [, init] = fetchMock.mock.calls[0];
     const headers = init?.headers as Record<string, string>;
     expect(headers['Content-Type']).toBeUndefined();

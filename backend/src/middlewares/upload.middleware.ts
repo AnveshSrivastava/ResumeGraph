@@ -2,7 +2,11 @@ import { Request, Response, NextFunction } from 'express';
 import multer, { FileFilterCallback } from 'multer';
 import path from 'node:path';
 import { AppError } from './errorHandler';
-import { ALLOWED_EXTENSIONS, ALLOWED_MIME_TYPES } from '../services/extraction/document.service';
+import {
+  ALLOWED_EXTENSIONS,
+  ALLOWED_MIME_TYPES,
+  isExtensionAndMimeConsistent,
+} from '../services/extraction/document.service';
 
 export const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -17,13 +21,15 @@ function fileFilter(
   const isMimeAllowed = (ALLOWED_MIME_TYPES as readonly string[]).includes(file.mimetype);
   const isExtAllowed = (ALLOWED_EXTENSIONS as readonly string[]).includes(ext);
 
-  if (isMimeAllowed || isExtAllowed) {
+  if (isMimeAllowed && isExtAllowed && isExtensionAndMimeConsistent(ext, file.mimetype)) {
     cb(null, true);
   } else {
     cb(
       new AppError(
         `Unsupported file format '${file.mimetype || ext}'. Only PDF (.pdf) and Word (.docx) files are supported.`,
-        400
+        400,
+        undefined,
+        'UNSUPPORTED_FILE_FORMAT'
       )
     );
   }

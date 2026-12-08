@@ -5,6 +5,7 @@ import {
   ApiCreateCustomSectionInput,
   ApiCreateLinkInput,
   ApiCreateResumeDataInput,
+  ApiLinkItem,
   ApiResumeData,
   ApiResumeHistoryGraph,
   ApiResumeWithGraph,
@@ -12,8 +13,10 @@ import {
   ApiUpdateCustomSectionInput,
   ApiUpdateLinkInput,
   ApiUpdateResumeDataInput,
+  ApiUpdateSkillItemInput,
 } from '../types/api';
 import type {
+  PersonalProfile,
   ResumeBranch,
   ResumeData,
   ResumeVersion,
@@ -29,19 +32,18 @@ function optionalTrimmed(value: string | undefined): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-/**
- * Converts a canonical backend `ApiResumeData` snapshot into the UI `ResumeData` model.
- */
-export function fromApiSnapshotToUiResumeData(
-  snap: ApiResumeData,
-  context: { resumeId: string; branchId: string; versionId: string }
-): ResumeData {
+export function deriveProfileLinksProjection(links: readonly ApiLinkItem[]): {
+  website?: string;
+  github?: string;
+  linkedin?: string;
+  customLinks?: { label: string; url: string }[];
+} {
   let github: string | undefined;
   let linkedin: string | undefined;
   let website: string | undefined;
   const customLinks: { label: string; url: string }[] = [];
 
-  for (const link of snap.links) {
+  for (const link of links) {
     const labelLower = link.label.trim().toLowerCase();
     if (labelLower === 'github' && !github) {
       github = link.url;
@@ -55,6 +57,91 @@ export function fromApiSnapshotToUiResumeData(
   }
 
   return {
+    ...(website ? { website } : {}),
+    ...(github ? { github } : {}),
+    ...(linkedin ? { linkedin } : {}),
+    ...(customLinks.length > 0 ? { customLinks } : {}),
+  };
+}
+
+export function setLinksAndProjectProfile(
+  profile: PersonalProfile,
+  nextLinks: ApiLinkItem[]
+): { links: ApiLinkItem[]; profile: PersonalProfile } {
+  const { website: _w, github: _g, linkedin: _l, customLinks: _c, ...restProfile } = profile;
+  const projected = deriveProfileLinksProjection(nextLinks);
+  return {
+    links: nextLinks,
+    profile: {
+      ...restProfile,
+      ...projected,
+    },
+  };
+}
+
+function createTempLinkId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `link-temp-${crypto.randomUUID()}`;
+  }
+  return `link-temp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/**
+ * Updates one of the convenience profile URL fields (`website` | `github` | `linkedin`)
+ * through controlled projection onto the authoritative `links[]` collection.
+ */
+export function updateConvenienceProfileLink(
+  resume: ResumeData,
+  kind: 'website' | 'github' | 'linkedin',
+  nextUrlRaw: string
+): ResumeData {
+  const currentLinks = [...(resume.links ?? [])];
+  const matchesKind = (label: string): boolean => {
+    const lower = label.trim().toLowerCase();
+    if (kind === 'website') return lower === 'website' || lower === 'portfolio';
+    return lower === kind;
+  };
+  const defaultLabel =
+    kind === 'github' ? 'GitHub' : kind === 'linkedin' ? 'LinkedIn' : 'Website';
+
+  const existingIdx = currentLinks.findIndex((l) => matchesKind(l.label));
+  const trimmedUrl = nextUrlRaw.trim();
+
+  if (!trimmedUrl) {
+    if (existingIdx !== -1) {
+      currentLinks.splice(existingIdx, 1);
+    }
+  } else if (existingIdx !== -1) {
+    currentLinks[existingIdx] = {
+      ...currentLinks[existingIdx],
+      url: trimmedUrl,
+    };
+  } else {
+    currentLinks.push({
+      id: createTempLinkId(),
+      label: defaultLabel,
+      url: trimmedUrl,
+    });
+  }
+
+  const synced = setLinksAndProjectProfile(resume.profile, currentLinks);
+  return {
+    ...resume,
+    links: synced.links,
+    profile: synced.profile,
+  };
+}
+
+/**
+ * Converts a canonical backend `ApiResumeData` snapshot into the UI `ResumeData` model.
+ */
+export function fromApiSnapshotToUiResumeData(
+  snap: ApiResumeData,
+  context: { resumeId: string; branchId: string; versionId: string }
+): ResumeData {
+  const derivedProfileLinks = deriveProfileLinksProjection(snap.links);
+
+  return {
     id: context.resumeId,
     versionId: context.versionId,
     branchId: context.branchId,
@@ -65,10 +152,7 @@ export function fromApiSnapshotToUiResumeData(
       email: snap.personalInfo.email ?? '',
       phone: snap.personalInfo.phone ?? '',
       location: snap.personalInfo.location ?? '',
-      ...(website ? { website } : {}),
-      ...(github ? { github } : {}),
-      ...(linkedin ? { linkedin } : {}),
-      ...(customLinks.length > 0 ? { customLinks } : {}),
+      ...derivedProfileLinks,
     },
     summary: {
       text: snap.summary ?? '',
@@ -285,25 +369,28 @@ export function toApiCreateResumeInput(uiResume: ResumeData): ApiCreateResumeDat
   );
 
   const links: ApiCreateLinkInput[] = [];
-  const pushLink = (label: string, url: string | undefined) => {
-    const cleanUrl = optionalTrimmed(url);
-    const cleanLabel = label.trim();
-    if (!cleanUrl || !cleanLabel) return;
-    if (!links.some((l) => l.label === cleanLabel && l.url === cleanUrl)) {
+  if (uiResume.links !== undefined) {
+    for (const link of uiResume.links) {
+      const cleanLabel = link.label.trim();
+      const cleanUrl = optionalTrimmed(link.url);
+      if (!cleanLabel || !cleanUrl) continue;
       links.push({ label: cleanLabel, url: cleanUrl });
     }
-  };
-
-  const existingWebsiteLink = (uiResume.links ?? []).find((l) => {
-    const lbl = l.label.trim().toLowerCase();
-    return (lbl === 'website' || lbl === 'portfolio') && l.url === optionalTrimmed(uiResume.profile.website);
-  });
-
-  pushLink(existingWebsiteLink?.label ?? 'Website', uiResume.profile.website);
-  pushLink('GitHub', uiResume.profile.github);
-  pushLink('LinkedIn', uiResume.profile.linkedin);
-  for (const custom of uiResume.profile.customLinks ?? []) {
-    pushLink(custom.label, custom.url);
+  } else {
+    const pushLink = (label: string, url: string | undefined) => {
+      const cleanUrl = optionalTrimmed(url);
+      const cleanLabel = label.trim();
+      if (!cleanUrl || !cleanLabel) return;
+      if (!links.some((l) => l.label === cleanLabel && l.url === cleanUrl)) {
+        links.push({ label: cleanLabel, url: cleanUrl });
+      }
+    };
+    pushLink('Website', uiResume.profile.website);
+    pushLink('GitHub', uiResume.profile.github);
+    pushLink('LinkedIn', uiResume.profile.linkedin);
+    for (const custom of uiResume.profile.customLinks ?? []) {
+      pushLink(custom.label, custom.url);
+    }
   }
 
   const mapRefToCreateRef = (key: string): string | null => {
@@ -419,7 +506,7 @@ export function toApiCreateResumeInput(uiResume: ResumeData): ApiCreateResumeDat
         .filter((s) => s.name.trim().length > 0)
         .map((s) => ({
           name: s.name.trim(),
-          ...(s.level !== undefined ? { level: s.level } : {}),
+          ...(s.level !== undefined && s.level !== null ? { level: s.level } : {}),
         })),
     }));
 
@@ -539,42 +626,57 @@ export function toApiUpdateResumeInput(
     }
   );
 
-  const usedLinkIds = new Set<string>();
+  const existingLinkIds = new Set(baseSnapshot.links.map((l) => l.id));
   const links: ApiUpdateLinkInput[] = [];
-  const pushUpdateLink = (label: string, url: string | undefined) => {
-    const cleanUrl = optionalTrimmed(url);
-    const cleanLabel = label.trim();
-    if (!cleanUrl || !cleanLabel) return;
-    if (links.some((l) => l.label === cleanLabel && l.url === cleanUrl)) return;
 
-    const matched = baseSnapshot.links.find(
-      (existing) =>
-        !usedLinkIds.has(existing.id) &&
-        existing.label.trim().toLowerCase() === cleanLabel.toLowerCase()
-    );
-    if (matched) {
-      usedLinkIds.add(matched.id);
+  if (uiResume.links !== undefined) {
+    for (const link of uiResume.links) {
+      const cleanLabel = link.label.trim();
+      const cleanUrl = optionalTrimmed(link.url);
+      if (!cleanLabel || !cleanUrl) continue;
+      links.push({
+        ...(link.id && existingLinkIds.has(link.id) ? { id: link.id } : {}),
+        label: cleanLabel,
+        url: cleanUrl,
+      });
     }
-    links.push({
-      ...(matched ? { id: matched.id } : {}),
-      label: cleanLabel,
-      url: cleanUrl,
+  } else {
+    const usedLinkIds = new Set<string>();
+    const pushUpdateLink = (label: string, url: string | undefined) => {
+      const cleanUrl = optionalTrimmed(url);
+      const cleanLabel = label.trim();
+      if (!cleanUrl || !cleanLabel) return;
+      if (links.some((l) => l.label === cleanLabel && l.url === cleanUrl)) return;
+
+      const matched = baseSnapshot.links.find(
+        (existing) =>
+          !usedLinkIds.has(existing.id) &&
+          existing.label.trim().toLowerCase() === cleanLabel.toLowerCase()
+      );
+      if (matched) {
+        usedLinkIds.add(matched.id);
+      }
+      links.push({
+        ...(matched ? { id: matched.id } : {}),
+        label: cleanLabel,
+        url: cleanUrl,
+      });
+    };
+
+    const existingWebsiteLink = baseSnapshot.links.find((l) => {
+      const lbl = l.label.trim().toLowerCase();
+      return (
+        (lbl === 'website' || lbl === 'portfolio') &&
+        l.url === optionalTrimmed(uiResume.profile.website)
+      );
     });
-  };
 
-  const existingWebsiteLink = (uiResume.links ?? baseSnapshot.links).find((l) => {
-    const lbl = l.label.trim().toLowerCase();
-    return (
-      (lbl === 'website' || lbl === 'portfolio') &&
-      l.url === optionalTrimmed(uiResume.profile.website)
-    );
-  });
-
-  pushUpdateLink(existingWebsiteLink?.label ?? 'Website', uiResume.profile.website);
-  pushUpdateLink('GitHub', uiResume.profile.github);
-  pushUpdateLink('LinkedIn', uiResume.profile.linkedin);
-  for (const custom of uiResume.profile.customLinks ?? []) {
-    pushUpdateLink(custom.label, custom.url);
+    pushUpdateLink(existingWebsiteLink?.label ?? 'Website', uiResume.profile.website);
+    pushUpdateLink('GitHub', uiResume.profile.github);
+    pushUpdateLink('LinkedIn', uiResume.profile.linkedin);
+    for (const custom of uiResume.profile.customLinks ?? []) {
+      pushUpdateLink(custom.label, custom.url);
+    }
   }
 
   const mapRefForUpdate = (key: string): string | null => {
@@ -689,17 +791,25 @@ export function toApiUpdateResumeInput(
       .filter((cat) => cat.categoryName.trim().length > 0)
       .map((cat) => {
         const matchedCat = existingSkillCatMap.get(cat.id);
-        const existingSkillIds = new Set((matchedCat?.skills ?? []).map((s) => s.id));
+        const existingSkillsMap = new Map((matchedCat?.skills ?? []).map((s) => [s.id, s]));
         return {
           ...(matchedCat ? { id: cat.id } : {}),
           category: cat.categoryName.trim(),
           skills: cat.skills
             .filter((s) => s.name.trim().length > 0)
-            .map((s) => ({
-              ...(s.id && existingSkillIds.has(s.id) ? { id: s.id } : {}),
-              name: s.name.trim(),
-              ...(s.level !== undefined ? { level: s.level } : {}),
-            })),
+            .map((s) => {
+              const existingSkill = s.id ? existingSkillsMap.get(s.id) : undefined;
+              const skillOut: ApiUpdateSkillItemInput = {
+                ...(existingSkill ? { id: existingSkill.id } : {}),
+                name: s.name.trim(),
+              };
+              if (s.level !== undefined && s.level !== null) {
+                skillOut.level = s.level;
+              } else if (existingSkill?.level !== undefined) {
+                skillOut.level = null;
+              }
+              return skillOut;
+            }),
         };
       }),
     certifications: uiResume.certifications
@@ -815,26 +925,37 @@ export function toApiDraftSnapshotForAnalysis(uiResume: ResumeData): ApiResumeDa
   });
 
   const links: ApiResumeData['links'] = [];
-  const pushLink = (fallbackId: string, label: string, url: string | undefined) => {
-    const cleanUrl = optionalTrimmed(url);
-    const cleanLabel = label.trim();
-    if (!cleanUrl || !cleanLabel) return;
-    if (links.some((l) => l.label === cleanLabel && l.url === cleanUrl)) return;
-    const existing = (uiResume.links ?? []).find(
-      (l) => l.label.trim().toLowerCase() === cleanLabel.toLowerCase()
-    );
-    links.push({
-      id: existing?.id || fallbackId,
-      label: cleanLabel,
-      url: cleanUrl,
+  if (uiResume.links !== undefined) {
+    uiResume.links.forEach((l, i) => {
+      const cleanLabel = l.label.trim();
+      const cleanUrl = optionalTrimmed(l.url);
+      if (!cleanLabel || !cleanUrl) return;
+      links.push({
+        id: l.id || `link-draft-${i}`,
+        label: cleanLabel,
+        url: cleanUrl,
+      });
     });
-  };
-  pushLink('link-website', 'Website', uiResume.profile.website);
-  pushLink('link-github', 'GitHub', uiResume.profile.github);
-  pushLink('link-linkedin', 'LinkedIn', uiResume.profile.linkedin);
-  (uiResume.profile.customLinks ?? []).forEach((cl, i) =>
-    pushLink(`link-custom-${i}`, cl.label, cl.url)
-  );
+  } else {
+    const pushLink = (fallbackId: string, label: string, url: string | undefined) => {
+      const cleanUrl = optionalTrimmed(url);
+      const cleanLabel = label.trim();
+      if (!cleanUrl || !cleanLabel) return;
+      if (!links.some((l) => l.label === cleanLabel && l.url === cleanUrl)) {
+        links.push({
+          id: fallbackId,
+          label: cleanLabel,
+          url: cleanUrl,
+        });
+      }
+    };
+    pushLink('link-website', 'Website', uiResume.profile.website);
+    pushLink('link-github', 'GitHub', uiResume.profile.github);
+    pushLink('link-linkedin', 'LinkedIn', uiResume.profile.linkedin);
+    (uiResume.profile.customLinks ?? []).forEach((cl, i) =>
+      pushLink(`link-custom-${i}`, cl.label, cl.url)
+    );
+  }
 
   const visibleSections: Record<string, boolean> = {};
   for (const [k, v] of Object.entries(uiResume.visibleSections ?? {})) {
@@ -847,6 +968,17 @@ export function toApiDraftSnapshotForAnalysis(uiResume: ResumeData): ApiResumeDa
   for (const key of uiResume.sectionOrder ?? API_CORE_SECTION_KEYS) {
     if ((CORE_SET.has(key) || key.startsWith(CUSTOM_PREFIX)) && !sectionOrder.includes(key)) {
       sectionOrder.push(key);
+    }
+  }
+  for (const coreKey of API_CORE_SECTION_KEYS) {
+    if (!sectionOrder.includes(coreKey)) {
+      sectionOrder.push(coreKey);
+    }
+  }
+  for (const cs of customSections) {
+    const ref = `${CUSTOM_PREFIX}${cs.id}`;
+    if (!sectionOrder.includes(ref)) {
+      sectionOrder.push(ref);
     }
   }
 
@@ -886,7 +1018,7 @@ export function toApiDraftSnapshotForAnalysis(uiResume: ResumeData): ApiResumeDa
         ...(optionalTrimmed(ed.startDate) ? { startDate: ed.startDate.trim() } : {}),
         ...(optionalTrimmed(ed.endDate) ? { endDate: ed.endDate.trim() } : {}),
         isCurrent: Boolean(ed.isCurrent),
-        ...(optionalTrimmed(ed.gpa) ? { gpa: ed.gpa.trim() } : {}),
+        ...(optionalTrimmed(ed.gpa) ? { grade: ed.gpa.trim() } : {}),
         ...(optionalTrimmed(ed.description) ? { description: ed.description.trim() } : {}),
         honors: [...(ed.honors ?? [])],
         coursework: [...(ed.coursework ?? [])],
@@ -918,7 +1050,7 @@ export function toApiDraftSnapshotForAnalysis(uiResume: ResumeData): ApiResumeDa
           .map((s, sIdx) => ({
             id: s.id || `draft-skill-${cIdx}-${sIdx}`,
             name: s.name.trim(),
-            ...(s.level !== undefined ? { level: s.level } : {}),
+            ...(s.level !== undefined && s.level !== null ? { level: s.level } : {}),
           })),
       })),
     certifications: uiResume.certifications
@@ -956,4 +1088,98 @@ export function toApiDraftSnapshotForAnalysis(uiResume: ResumeData): ApiResumeDa
     sectionOrder,
     visibleSections,
   };
+}
+
+/**
+ * Validates a UI ResumeData draft right before explicit persistence (create or commit),
+ * returning actionable human-readable validation errors instead of silently substituting defaults
+ * or dropping partially filled items. Incomplete working drafts remain allowed during editing.
+ */
+export function validateResumeForPersistence(uiResume: ResumeData): string[] {
+  const errors: string[] = [];
+
+  if (!uiResume.profile.fullName.trim()) {
+    errors.push('Candidate profile full name is required.');
+  }
+
+  (uiResume.links ?? []).forEach((link, idx) => {
+    const hasLabel = link.label.trim().length > 0;
+    const hasUrl = link.url.trim().length > 0;
+    if (!hasLabel || !hasUrl) {
+      errors.push(`Profile link #${idx + 1} requires both a label and a URL.`);
+    }
+  });
+
+  uiResume.experience.forEach((exp, idx) => {
+    if (!exp.company.trim() || !exp.role.trim()) {
+      errors.push(
+        `Experience #${idx + 1} requires both a company and a job title.`
+      );
+    }
+  });
+
+  uiResume.education.forEach((edu, idx) => {
+    if (!edu.institution.trim()) {
+      errors.push(`Education #${idx + 1} requires an academic institution name.`);
+    }
+  });
+
+  uiResume.projects.forEach((proj, idx) => {
+    if (!proj.name.trim()) {
+      errors.push(`Project #${idx + 1} requires a project name.`);
+    }
+  });
+
+  uiResume.skillCategories.forEach((cat, idx) => {
+    if (!cat.categoryName.trim()) {
+      errors.push(`Skill category #${idx + 1} requires a category name.`);
+    }
+    cat.skills.forEach((skill, sIdx) => {
+      if (!skill.name.trim()) {
+        errors.push(
+          `Skill #${sIdx + 1} in "${cat.categoryName.trim() || `Category #${idx + 1}`}" requires a skill name.`
+        );
+      }
+    });
+  });
+
+  uiResume.certifications.forEach((cert, idx) => {
+    if (!cert.name.trim()) {
+      errors.push(`Certification #${idx + 1} requires a certification name.`);
+    }
+  });
+
+  uiResume.achievements.forEach((ach, idx) => {
+    if (!ach.title.trim()) {
+      errors.push(`Achievement #${idx + 1} requires a title.`);
+    }
+  });
+
+  uiResume.publications.forEach((pub, idx) => {
+    if (!pub.title.trim()) {
+      errors.push(`Publication #${idx + 1} requires a title.`);
+    }
+  });
+
+  (uiResume.customSections ?? []).forEach((cs, idx) => {
+    if (!cs.title.trim()) {
+      errors.push(`Custom section #${idx + 1} requires a section title.`);
+    }
+    cs.entries.forEach((entry, eIdx) => {
+      if (!entry.title.trim()) {
+        errors.push(
+          `Entry #${eIdx + 1} in "${cs.title.trim() || `Custom Section #${idx + 1}`}" requires a title.`
+        );
+      }
+      entry.links.forEach((link, lIdx) => {
+        if (!link.label.trim() || !link.url.trim()) {
+          errors.push(
+            `Link #${lIdx + 1} in "${entry.title.trim() || `Entry #${eIdx + 1}`}" requires both a label and a URL.`
+          );
+        }
+      });
+    });
+  });
+
+  return errors;
 }

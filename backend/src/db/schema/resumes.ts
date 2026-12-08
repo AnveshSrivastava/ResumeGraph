@@ -108,6 +108,25 @@ export const commitParents = pgTable(
   ]
 );
 
+export const resumeCreationIdempotency = pgTable(
+  'resume_creation_idempotency',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    idempotencyKey: varchar('idempotency_key', { length: 128 }).notNull(),
+    requestHash: varchar('request_hash', { length: 64 }).notNull(),
+    resumeId: uuid('resume_id')
+      .notNull()
+      .references(() => resumes.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.idempotencyKey] }),
+    index('resume_creation_idempotency_resume_id_idx').on(table.resumeId),
+  ]
+);
+
 export type ResumeSelect = typeof resumes.$inferSelect;
 export type ResumeInsert = typeof resumes.$inferInsert;
 export type BranchSelect = typeof branches.$inferSelect;
@@ -116,3 +135,5 @@ export type CommitSelect = typeof commits.$inferSelect;
 export type CommitInsert = typeof commits.$inferInsert;
 export type CommitParentSelect = typeof commitParents.$inferSelect;
 export type CommitParentInsert = typeof commitParents.$inferInsert;
+export type ResumeCreationIdempotencySelect = typeof resumeCreationIdempotency.$inferSelect;
+export type ResumeCreationIdempotencyInsert = typeof resumeCreationIdempotency.$inferInsert;

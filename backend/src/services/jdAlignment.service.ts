@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { canonicalJsonStringify } from '../utils/canonicalJson';
 import { IAIProvider } from './ai/ai.provider';
 import { ClaudeProvider } from './ai/claude.provider';
 import { JD_ALIGNMENT_SYSTEM_PROMPT, buildJdAlignmentUserPrompt } from './ai/jd.prompts';
@@ -17,31 +18,10 @@ import { ResumeData } from '../types/resume';
 import { AppError } from '../middlewares/errorHandler';
 
 // ============================================================================
-// Canonical Snapshot Hashing
+// Canonical Snapshot Hashing (shared utility re-exported for callers)
 // ============================================================================
 
-function canonicalizeValue(val: unknown): unknown {
-  if (val === null || val === undefined) return null;
-  if (Array.isArray(val)) {
-    return val.map(canonicalizeValue);
-  }
-  if (typeof val === 'object') {
-    const obj = val as Record<string, unknown>;
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(obj).sort()) {
-      const v = obj[key];
-      if (v !== undefined) {
-        sorted[key] = canonicalizeValue(v);
-      }
-    }
-    return sorted;
-  }
-  return val;
-}
-
-export function canonicalJsonStringify(value: unknown): string {
-  return JSON.stringify(canonicalizeValue(value));
-}
+export { canonicalJsonStringify };
 
 export function hashCanonicalSnapshot(snapshot: ResumeData): string {
   return createHash('sha256').update(canonicalJsonStringify(snapshot), 'utf8').digest('hex');

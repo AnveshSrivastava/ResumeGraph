@@ -66,8 +66,8 @@ export interface ProjectItem {
 export interface SkillItem {
   id?: string;
   name: string;
-  level?: 'Expert' | 'Proficient' | 'Familiar';
-  verifiedEvidence?: string; // Evidence anchor in projects/experience
+  level?: 'Expert' | 'Proficient' | 'Familiar' | null;
+  verifiedEvidence?: string; // Legacy display-only fixture field; never persisted
 }
 
 export interface SkillCategory {

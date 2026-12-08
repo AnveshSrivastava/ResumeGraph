@@ -105,20 +105,63 @@
 }
 
 @media print {
-  body * {
-    visibility: hidden;
+  html,
+  body,
+  #root,
+  .print-flow-root {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+    background: #ffffff !important;
   }
-  #printable-resume-page, #printable-resume-page * {
-    visibility: visible;
+
+  .no-print,
+  header,
+  nav {
+    display: none !important;
   }
-  #printable-resume-page {
-    position: absolute;
-    left: 0;
-    top: 0;
+
+  .print-zoom-reset {
+    transform: none !important;
     width: 100% !important;
-    min-height: auto !important;
-    box-shadow: none !important;
-    padding: 0 !important;
     margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  #printable-resume-page {
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .print-section-heading {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .print-entry-header {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .print-keep-together {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-bullet-item {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
