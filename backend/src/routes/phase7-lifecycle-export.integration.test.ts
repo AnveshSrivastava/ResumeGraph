@@ -50,8 +50,8 @@ describe('Phase 7 Backend Ingestion, Idempotency & Canonical Round-Trip (Real Po
   const jdAnalysisService = new JdAnalysisService(db);
 
   const mockAiProvider: IAIProvider = {
-    providerName: 'claude',
-    modelId: 'claude-haiku-4-5',
+    providerName: 'gemini',
+    modelId: 'gemini-3.5-flash-lite',
     isConfigured: () => !mockStructurerShouldFail,
     async generateCompletion() {
       if (mockStructurerShouldFail) {

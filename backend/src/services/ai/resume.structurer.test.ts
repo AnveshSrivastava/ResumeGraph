@@ -67,12 +67,21 @@ describe('ResumeStructurer Unit Tests', () => {
     ],
   });
 
-  it('1. converts valid Claude JSON response into valid ResumeData v2 with backend UUIDs', async () => {
+  it('1. converts valid Gemini JSON response into valid ResumeData v2 with backend UUIDs and structured schema options', async () => {
     const mockProvider = new MockAIProvider();
+    let capturedOptions: unknown;
+    const origGenerate = mockProvider.generateCompletion.bind(mockProvider);
+    mockProvider.generateCompletion = async (sys: string, usr: string, opts?: unknown) => {
+      capturedOptions = opts;
+      return origGenerate(sys, usr);
+    };
     mockProvider.response = { rawContent: sampleValidAiJson };
 
     const structurer = new ResumeStructurer(mockProvider);
     const result = await structurer.structureResumeText('Raw text content');
+
+    expect((capturedOptions as { responseMimeType?: string; responseJsonSchema?: unknown })?.responseMimeType).toBe('application/json');
+    expect((capturedOptions as { responseJsonSchema?: unknown })?.responseJsonSchema).toBeDefined();
 
     expect(result.schemaVersion).toBe(2);
     expect(result.personalInfo.fullName).toBe('Alex Rivera');
@@ -84,7 +93,7 @@ describe('ResumeStructurer Unit Tests', () => {
     expect(result.skillCategories[0].skills[0].id).toMatch(/^[0-9a-f-]{36}$/i);
   });
 
-  it('2. normalizes Claude Markdown-wrapped JSON (```json ... ```)', async () => {
+  it('2. normalizes Markdown-wrapped JSON (```json ... ```)', async () => {
     const mockProvider = new MockAIProvider();
     mockProvider.response = { rawContent: `\`\`\`json\n${sampleValidAiJson}\n\`\`\`` };
 
@@ -107,7 +116,7 @@ describe('ResumeStructurer Unit Tests', () => {
     });
   });
 
-  it('4. throws controlled 422 error when Claude returns structurally invalid data (missing fullName)', async () => {
+  it('4. throws controlled 422 error when Gemini returns structurally invalid data (missing fullName)', async () => {
     const mockProvider = new MockAIProvider();
     mockProvider.response = {
       rawContent: JSON.stringify({ personalInfo: { email: 'no-name@example.com' } }),
@@ -121,7 +130,7 @@ describe('ResumeStructurer Unit Tests', () => {
     });
   });
 
-  it('5. applies default empty arrays when Claude omits optional sections', async () => {
+  it('5. applies default empty arrays when Gemini omits optional sections', async () => {
     const mockProvider = new MockAIProvider();
     mockProvider.response = {
       rawContent: JSON.stringify({ personalInfo: { fullName: 'Minimal Candidate' } }),
@@ -143,7 +152,7 @@ describe('ResumeStructurer Unit Tests', () => {
       rawContent: JSON.stringify({
         schemaVersion: 99,
         personalInfo: { fullName: 'Alex Rivera' },
-        projects: [{ id: 'claude-hallucinated-id-1234', name: 'NOVA' }],
+        projects: [{ id: 'gemini-hallucinated-id-1234', name: 'NOVA' }],
         customSections: [
           {
             id: 'bad-sec-id',
@@ -158,7 +167,7 @@ describe('ResumeStructurer Unit Tests', () => {
     const result = await structurer.structureResumeText('Text');
 
     expect(result.schemaVersion).toBe(2);
-    expect(result.projects[0].id).not.toBe('claude-hallucinated-id-1234');
+    expect(result.projects[0].id).not.toBe('gemini-hallucinated-id-1234');
     expect(result.customSections[0].id).not.toBe('bad-sec-id');
     expect(result.customSections[0].entries[0].id).not.toBe('bad-entry-id');
   });
@@ -166,10 +175,10 @@ describe('ResumeStructurer Unit Tests', () => {
   it('7. handles AI provider failure gracefully', async () => {
     const mockProvider = new MockAIProvider();
     mockProvider.shouldFail = true;
-    mockProvider.failureError = new Error('Anthropic rate limit exceeded');
+    mockProvider.failureError = new Error('Gemini API rate limit exceeded');
 
     const structurer = new ResumeStructurer(mockProvider);
-    await expect(structurer.structureResumeText('Text')).rejects.toThrowError(/Anthropic rate limit exceeded/);
+    await expect(structurer.structureResumeText('Text')).rejects.toThrowError(/Gemini API rate limit exceeded/);
   });
 
   it('8. prompt construction contains anti-hallucination, skillCategories, and customSections instructions', async () => {

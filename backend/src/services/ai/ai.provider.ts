@@ -5,6 +5,8 @@ export interface AIStructuredResponse {
 export interface AIGenerationOptions {
   timeoutMs?: number;
   maxTokens?: number;
+  responseMimeType?: string;
+  responseJsonSchema?: unknown;
 }
 
 export interface IAIProvider {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import { env } from '../src/config/env';
 import { resumeDataSchema } from '../src/schemas/resume.schema';
-import { ClaudeProvider, hasUsableAnthropicKey } from '../src/services/ai/claude.provider';
+import { GeminiProvider, hasUsableGeminiKey } from '../src/services/ai/gemini.provider';
 import { ResumeStructurer } from '../src/services/ai/resume.structurer';
 import { DocumentExtractionService } from '../src/services/extraction/document.service';
 import { ResumeIngestionService } from '../src/services/resume-ingestion.service';
@@ -66,7 +66,7 @@ function buildSyntheticPdfBuffer(textLines: string[]): Buffer {
 
 async function main() {
   const optIn = process.env.RUN_LIVE_AI_TESTS === 'true';
-  const hasRealKey = hasUsableAnthropicKey(env.ANTHROPIC_API_KEY);
+  const hasRealKey = hasUsableGeminiKey(env.GEMINI_API_KEY);
 
   if (!optIn) {
     console.log(
@@ -74,9 +74,10 @@ async function main() {
         {
           status: 'SKIPPED_OPT_IN_REQUIRED',
           liveProviderConfigured: hasRealKey,
-          model: env.ANTHROPIC_MODEL,
+          provider: 'gemini',
+          model: env.GEMINI_MODEL,
           message:
-            'Set RUN_LIVE_AI_TESTS=true with a valid ANTHROPIC_API_KEY to execute live Claude verification.',
+            'Set RUN_LIVE_AI_TESTS=true with a valid GEMINI_API_KEY to execute live Gemini verification.',
         },
         null,
         2
@@ -91,9 +92,10 @@ async function main() {
         {
           status: 'INCOMPLETE_NO_LIVE_KEY',
           liveProviderConfigured: false,
-          model: env.ANTHROPIC_MODEL,
+          provider: 'gemini',
+          model: env.GEMINI_MODEL,
           message:
-            'ANTHROPIC_API_KEY is missing or placeholder; live Claude verification could not execute.',
+            'GEMINI_API_KEY is missing or placeholder; live Gemini verification could not execute.',
         },
         null,
         2
@@ -102,7 +104,7 @@ async function main() {
     return;
   }
 
-  const provider = new ClaudeProvider(env.ANTHROPIC_API_KEY, env.ANTHROPIC_MODEL, env.AI_REQUEST_TIMEOUT_MS);
+  const provider = new GeminiProvider(env.GEMINI_API_KEY, env.GEMINI_MODEL, env.AI_REQUEST_TIMEOUT_MS);
   const extraction = new DocumentExtractionService();
   const structurer = new ResumeStructurer(provider);
   const ingestion = new ResumeIngestionService(extraction, structurer);
@@ -112,27 +114,28 @@ async function main() {
     'Jordan Taylor — Senior Distributed Systems Engineer',
     'Email: jordan.taylor@example.com | San Francisco, CA | https://github.com/jordantaylor',
     'Summary: Backend engineer with experience building TypeScript and PostgreSQL replication services.',
-    'Experience: CloudScale Systems (2022 - Present) - Built deterministic DAG APIs in TypeScript and Go, cutting p95 read latency by 35%.',
+    'Experience: CloudScale Systems (2022-01 - Present) - Built deterministic DAG APIs in TypeScript and Go, cutting p95 read latency by 35%.',
     'Skills: TypeScript, Go, PostgreSQL, Docker',
-    'Education: BS Computer Science, State University (2018 - 2022)',
+    'Education: BS Computer Science, State University (2018-09 - 2022-05)',
   ];
 
-  // 1. Live PDF extraction + Claude structuring
+  // 1. Live PDF extraction + Gemini structured output
   const pdfBuf = buildSyntheticPdfBuffer(syntheticLines);
   const parsedPdf = await ingestion.parseResumeUpload(pdfBuf, 'jordan-live.pdf', 'application/pdf');
   const validatedPdf = resumeDataSchema.parse(parsedPdf.draft);
   assert(validatedPdf.personalInfo.fullName.toLowerCase().includes('jordan'), 'Expected fullName Jordan');
 
-  // 2. Live DOCX extraction check + Claude structuring
+  // 2. Live DOCX extraction + Gemini structured output
   const docxBuf = await buildSyntheticDocxBuffer(syntheticLines);
-  const extractedDocx = await extraction.extractDocumentText(
+  const parsedDocx = await ingestion.parseResumeUpload(
     docxBuf,
     'jordan-live.docx',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
   );
-  assert(extractedDocx.text.includes('CloudScale'), 'Expected CloudScale in DOCX extracted text');
+  const validatedDocx = resumeDataSchema.parse(parsedDocx.draft);
+  assert(validatedDocx.personalInfo.fullName.toLowerCase().includes('jordan'), 'Expected DOCX fullName Jordan');
 
-  // 3. Live JD Alignment analysis against the structured resume snapshot
+  // 3. Live JD Alignment analysis (requirement extraction + deterministic score + grounded suggestions)
   const jdResult = await jdService.evaluateAlignment({
     company: 'Stripe',
     jobTitle: 'Staff Infrastructure Engineer',
@@ -141,8 +144,11 @@ async function main() {
     snapshot: validatedPdf,
   });
 
-  assert(jdResult.providerName === 'claude', `Expected live provider claude, got ${jdResult.providerName}`);
+  assert(jdResult.providerName === 'gemini', `Expected live provider gemini, got ${jdResult.providerName}`);
+  assert(jdResult.modelId === env.GEMINI_MODEL, `Expected modelId ${env.GEMINI_MODEL}, got ${jdResult.modelId}`);
   assert(jdResult.fallbackReason === null, `Unexpected fallbackReason: ${jdResult.fallbackReason}`);
+  assert(jdResult.requirements.length > 0, 'Expected extracted structured JD requirements');
+  assert(typeof jdResult.alignmentScore === 'number', 'Expected deterministic numeric alignment score');
 
   console.log(
     JSON.stringify(
@@ -151,11 +157,13 @@ async function main() {
         providerName: jdResult.providerName,
         modelId: jdResult.modelId,
         pdfExtractedChars: parsedPdf.characterCount,
-        docxExtractedChars: extractedDocx.characterCount,
-        structuredExperienceCount: validatedPdf.experience.length,
-        importWarningsCount: parsedPdf.warnings.length,
+        docxExtractedChars: parsedDocx.characterCount,
+        structuredPdfExperienceCount: validatedPdf.experience.length,
+        structuredDocxExperienceCount: validatedDocx.experience.length,
+        extractedRequirementsCount: jdResult.requirements.length,
         alignmentScore: jdResult.alignmentScore,
         suggestionCount: jdResult.suggestions.length,
+        groundedSuggestionStatuses: jdResult.suggestions.map((s) => s.groundingStatus),
       },
       null,
       2

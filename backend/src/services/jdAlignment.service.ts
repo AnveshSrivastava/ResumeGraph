@@ -1,8 +1,12 @@
 import { createHash } from 'node:crypto';
 import { canonicalJsonStringify } from '../utils/canonicalJson';
 import { IAIProvider } from './ai/ai.provider';
-import { ClaudeProvider } from './ai/claude.provider';
-import { JD_ALIGNMENT_SYSTEM_PROMPT, buildJdAlignmentUserPrompt } from './ai/jd.prompts';
+import { GeminiProvider } from './ai/gemini.provider';
+import {
+  JD_ALIGNMENT_RESPONSE_JSON_SCHEMA,
+  JD_ALIGNMENT_SYSTEM_PROMPT,
+  buildJdAlignmentUserPrompt,
+} from './ai/jd.prompts';
 import {
   JD_ANALYSIS_ALGORITHM_VERSION,
   JdScoreBreakdown,
@@ -1281,7 +1285,7 @@ export interface EvaluatedJdAlignmentResult {
 }
 
 export class JdAlignmentService {
-  constructor(private readonly provider: IAIProvider = new ClaudeProvider()) {}
+  constructor(private readonly provider: IAIProvider = new GeminiProvider()) {}
 
   private cleanJsonResponse(rawText: string): string {
     const trimmed = rawText.trim();
@@ -1300,7 +1304,7 @@ export class JdAlignmentService {
     const evaluatedSnapshotHash = hashCanonicalSnapshot(params.snapshot);
 
     let extracted: ProviderJdExtractionPayload | null = null;
-    let providerName = this.provider.providerName ?? 'claude';
+    let providerName = this.provider.providerName ?? 'gemini';
     let modelId = this.provider.modelId ?? 'unknown';
     let fallbackReason: FallbackReason | null = null;
 
@@ -1318,7 +1322,11 @@ export class JdAlignmentService {
             jobTitle: params.jobTitle,
             jdText: params.jdText,
             resumeSnapshot: params.snapshot,
-          })
+          }),
+          {
+            responseMimeType: 'application/json',
+            responseJsonSchema: JD_ALIGNMENT_RESPONSE_JSON_SCHEMA,
+          }
         );
         const rawJson = JSON.parse(this.cleanJsonResponse(response.rawContent));
         const parsed = providerJdExtractionPayloadSchema.safeParse(rawJson);
@@ -1332,6 +1340,11 @@ export class JdAlignmentService {
           fallbackReason = 'api_key_missing';
         } else if (err instanceof AppError && err.code === 'AI_PROVIDER_TIMEOUT') {
           fallbackReason = 'provider_timeout';
+        } else if (
+          err instanceof AppError &&
+          (err.code === 'AI_PROVIDER_TRUNCATED' || err.code === 'AI_PROVIDER_BAD_RESPONSE')
+        ) {
+          fallbackReason = 'invalid_provider_output';
         } else if (err instanceof AppError) {
           fallbackReason = 'provider_error';
         } else {

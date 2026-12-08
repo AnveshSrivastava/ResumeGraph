@@ -128,3 +128,111 @@ ${safeJd}
 ${safeResume}
 </untrusted_resume>`;
 }
+
+/**
+ * JSON Schema passed to Gemini `responseJsonSchema` for structured JD analysis extraction.
+ * Backend `providerJdExtractionPayloadSchema` and grounding verification remain authoritative.
+ */
+export const JD_ALIGNMENT_RESPONSE_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['requirements', 'keyTechnologies', 'experienceLevel', 'suggestions'],
+  properties: {
+    requirements: {
+      type: 'array',
+      maxItems: MAX_EXTRACTED_REQUIREMENTS,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'text', 'priority', 'kind', 'operator', 'terms', 'category'],
+        properties: {
+          id: { type: 'string' },
+          text: { type: 'string' },
+          priority: { type: 'string', enum: ['required', 'preferred'] },
+          kind: { type: 'string', enum: ['positive', 'negative'] },
+          operator: { type: 'string', enum: ['SINGLE', 'AND', 'OR'] },
+          terms: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' } },
+          minYears: { anyOf: [{ type: 'number', minimum: 0, maximum: 50 }, { type: 'null' }] },
+          category: {
+            type: 'string',
+            enum: ['technical_skill', 'domain', 'experience_duration', 'qualification', 'responsibility'],
+          },
+        },
+      },
+    },
+    keyTechnologies: {
+      type: 'array',
+      maxItems: 40,
+      items: { type: 'string' },
+    },
+    experienceLevel: { type: 'string' },
+    suggestions: {
+      type: 'array',
+      maxItems: MAX_SUGGESTIONS,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['kind', 'supportingEvidence', 'rationale', 'addressedRequirements'],
+        properties: {
+          kind: {
+            type: 'string',
+            enum: [
+              'rephrase',
+              'grammar',
+              'emphasis',
+              'reorder_bullets',
+              'missing_skill',
+              'missing_qualification',
+              'missing_experience',
+            ],
+          },
+          sectionKey: {
+            anyOf: [
+              { type: 'string', enum: ['summary', 'experience', 'projects'] },
+              { type: 'null' },
+            ],
+          },
+          entityId: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+          fieldPath: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+          expectedOriginalValue: {
+            anyOf: [
+              { type: 'string' },
+              { type: 'array', items: { type: 'string' } },
+              { type: 'null' },
+            ],
+          },
+          proposedValue: {
+            anyOf: [
+              { type: 'string' },
+              { type: 'array', items: { type: 'string' } },
+              { type: 'null' },
+            ],
+          },
+          supportingEvidence: {
+            type: 'array',
+            maxItems: 5,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['sectionKey', 'entityId', 'quote'],
+              properties: {
+                sectionKey: {
+                  type: 'string',
+                  enum: ['summary', 'experience', 'projects', 'education', 'certifications', 'skills'],
+                },
+                entityId: { type: 'string' },
+                quote: { type: 'string' },
+              },
+            },
+          },
+          rationale: { type: 'string' },
+          addressedRequirements: {
+            type: 'array',
+            maxItems: 10,
+            items: { type: 'string' },
+          },
+        },
+      },
+    },
+  },
+} as const;

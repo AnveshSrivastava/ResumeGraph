@@ -275,8 +275,8 @@ describe('JdAlignmentService — Deterministic Scoring, Duration, Grounding & Fa
 
     // Case A: Mock provider returns malformed JSON -> falls back to deterministic engine cleanly
     const badProvider: IAIProvider = {
-      providerName: 'claude',
-      modelId: 'claude-haiku-4-5',
+      providerName: 'gemini',
+      modelId: 'gemini-3.5-flash-lite',
       isConfigured: () => true,
       generateCompletion: vi.fn().mockResolvedValueOnce({ rawContent: '{broken json' }),
     };
@@ -288,14 +288,22 @@ describe('JdAlignmentService — Deterministic Scoring, Duration, Grounding & Fa
       snapshot: snap,
       evaluatedAt: fixedNow,
     });
+    expect(badProvider.generateCompletion).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      expect.objectContaining({
+        responseMimeType: 'application/json',
+        responseJsonSchema: expect.any(Object),
+      })
+    );
     expect(resBad.providerName).toBe('deterministic');
     expect(resBad.fallbackReason).toBe('invalid_provider_output');
     expect(resBad.alignmentScore).not.toBe(100); // Kubernetes mentioned_only & duration checked!
 
     // Case B: Timeout error -> fallbackReason = 'provider_timeout'
     const timeoutProvider: IAIProvider = {
-      providerName: 'claude',
-      modelId: 'claude-haiku-4-5',
+      providerName: 'gemini',
+      modelId: 'gemini-3.5-flash-lite',
       isConfigured: () => true,
       generateCompletion: vi.fn().mockRejectedValueOnce(new AppError('Timed out', 504, undefined, 'AI_PROVIDER_TIMEOUT')),
     };
@@ -311,8 +319,8 @@ describe('JdAlignmentService — Deterministic Scoring, Duration, Grounding & Fa
 
     // Case C: API key unconfigured -> fallbackReason = 'api_key_missing'
     const unconfiguredProvider: IAIProvider = {
-      providerName: 'claude',
-      modelId: 'claude-haiku-4-5',
+      providerName: 'gemini',
+      modelId: 'gemini-3.5-flash-lite',
       isConfigured: () => false,
       generateCompletion: vi.fn(),
     };
@@ -325,5 +333,21 @@ describe('JdAlignmentService — Deterministic Scoring, Duration, Grounding & Fa
     });
     expect(resNoKey.fallbackReason).toBe('api_key_missing');
     expect(unconfiguredProvider.generateCompletion).not.toHaveBeenCalled();
+
+    // Case D: Truncated Gemini output -> fallbackReason = 'invalid_provider_output'
+    const truncatedProvider: IAIProvider = {
+      providerName: 'gemini',
+      modelId: 'gemini-3.5-flash-lite',
+      isConfigured: () => true,
+      generateCompletion: vi.fn().mockRejectedValueOnce(new AppError('Truncated', 502, undefined, 'AI_PROVIDER_TRUNCATED')),
+    };
+    const resTruncated = await new JdAlignmentService(truncatedProvider).evaluateAlignment({
+      company: 'Stripe',
+      jobTitle: 'Backend Engineer',
+      jdText: 'Required: Go, PostgreSQL',
+      snapshot: snap,
+      evaluatedAt: fixedNow,
+    });
+    expect(resTruncated.fallbackReason).toBe('invalid_provider_output');
   });
 });

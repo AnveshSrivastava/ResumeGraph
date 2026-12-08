@@ -1769,7 +1769,7 @@ describe('Protected App Integration Workflow', () => {
 
     // Trigger import where extraction succeeds but AI provider is unconfigured -> shows raw text + retry/manual fallback
     vi.spyOn(resumeApi, 'previewResumeImport').mockRejectedValueOnce(
-      new ApiError(503, 'AI_PROVIDER_UNCONFIGURED', 'Anthropic API key is not configured.', {
+      new ApiError(503, 'AI_PROVIDER_UNCONFIGURED', 'Gemini API key is not configured.', {
         extractionSucceeded: true,
         extractedText: 'Preserved raw resume text for manual review',
         pageCount: 1,

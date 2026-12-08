@@ -145,7 +145,7 @@ describe('Resume Import Preview & Legacy Ingest Retirement Tests', () => {
     mockValidSession();
     vi.spyOn(resumeIngestionService, 'parseResumeUpload').mockRejectedValueOnce(
       new AppError(
-        'Anthropic API key is not configured.',
+        'Gemini API key is not configured.',
         503,
         {
           extractionSucceeded: true,

@@ -38,8 +38,8 @@ function createProdServer({ db, distDir, baseUrl, port }) {
   });
 
   const mockProvider = {
-    providerName: 'claude',
-    modelId: 'claude-haiku-4-5',
+    providerName: 'gemini',
+    modelId: 'gemini-3.5-flash-lite',
     isConfigured: () => true,
     async generateCompletion() {
       return {
@@ -258,7 +258,7 @@ async function run() {
 
     // 11-13. Run JD Alignment -> Apply suggestion to draft -> Commit using ai-opt
     await page.getByRole('button', { name: /JD Alignment/i }).click();
-    await page.locator('#jd-company-input').fill('Anthropic');
+    await page.locator('#jd-company-input').fill('Google DeepMind');
     await page.locator('#jd-role-input').fill('Systems Reliability Engineer');
     await page
       .locator('#jd-text-input')
@@ -343,7 +343,7 @@ async function run() {
 
     await page.getByRole('button', { name: /Log Application/i }).click();
     await page.getByRole('button', { name: /Submit Application \(Lock Commit\)/i }).click();
-    await page.locator('#app-company-input').fill('Anthropic');
+    await page.locator('#app-company-input').fill('Google DeepMind');
     await page.locator('#app-role-input').fill('Systems Reliability Engineer');
     await page.getByRole('button', { name: /Review & Submit/i }).click();
     await page.getByRole('button', { name: /Confirm & Submit Application/i }).click();

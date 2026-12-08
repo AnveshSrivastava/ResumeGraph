@@ -34,8 +34,8 @@ async function run() {
   await fs.access(distIndex);
 
   const mockProvider = {
-    providerName: 'claude',
-    modelId: 'claude-haiku-4-5',
+    providerName: 'gemini',
+    modelId: 'gemini-3.5-flash-lite',
     isConfigured: () => true,
     async generateCompletion() {
       return {

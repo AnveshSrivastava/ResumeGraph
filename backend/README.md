@@ -30,8 +30,8 @@ Copy [backend/.env.example](file:///Users/anvesh/Documents/Codes/Resumeflow/Resu
 | `CSRF_HEADER_NAME` | CSRF double-submit header name | `x-csrf-token` |
 | `SESSION_IDLE_TTL_HOURS` | Sliding session idle TTL in hours | `168` |
 | `SESSION_ABSOLUTE_TTL_DAYS` | Absolute session max lifetime in days | `30` |
-| `ANTHROPIC_API_KEY` | Optional Anthropic Claude key (omitted/placeholder falls back cleanly for deterministic JD analysis; AI structuring requires a live key) | Unset / placeholder |
-| `ANTHROPIC_MODEL` | Claude model identifier | `claude-haiku-4-5` |
+| `GEMINI_API_KEY` | Optional Google Gemini API key (omitted/placeholder falls back cleanly for deterministic JD analysis; AI structuring requires a live key) | Unset / placeholder |
+| `GEMINI_MODEL` | Gemini model identifier (Flash-series text model) | `gemini-3.5-flash-lite` |
 | `AI_REQUEST_TIMEOUT_MS` | Timeout for upstream AI requests | `20000` |
 | `AI_RATE_LIMIT_WINDOW_MS` | Sliding window for `/api/ai` and AI endpoints | `600000` |
 | `AI_RATE_LIMIT_MAX` | Max AI requests per window per user/IP | `15` |
@@ -61,7 +61,7 @@ NODE_ENV=production CORS_ORIGIN=https://your-domain.example npm start
 # Run backend unit & PostgreSQL integration tests
 npm test
 
-# Opt-in live Anthropic API verification (requires valid ANTHROPIC_API_KEY)
+# Opt-in live Gemini API verification (requires valid GEMINI_API_KEY)
 RUN_LIVE_AI_TESTS=true npm run verify:live-ai
 
 # Representative latency & memory benchmark (uses TEST_DATABASE_URL)

@@ -134,3 +134,215 @@ OUTPUT JSON SCHEMA:
 export function buildStructuringUserPrompt(resumeText: string): string {
   return `Convert the following raw resume text into the requested JSON structure:\n\n<raw_resume_text>\n${resumeText}\n</raw_resume_text>`;
 }
+
+/**
+ * JSON Schema passed to Gemini `responseJsonSchema` for structured output generation.
+ * Backend Zod schemas (`createResumeDataInputSchema` & `resumeDataSchema`) remain the
+ * authoritative validator after ID stripping and URL safety validation.
+ */
+export const RESUME_STRUCTURING_RESPONSE_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['personalInfo'],
+  properties: {
+    personalInfo: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['fullName'],
+      properties: {
+        fullName: { type: 'string' },
+        headline: { type: 'string' },
+        email: { type: 'string' },
+        phone: { type: 'string' },
+        location: { type: 'string' },
+      },
+    },
+    summary: { type: 'string' },
+    links: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['label', 'url'],
+        properties: {
+          label: { type: 'string' },
+          url: { type: 'string' },
+        },
+      },
+    },
+    education: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['institution'],
+        properties: {
+          institution: { type: 'string' },
+          degree: { type: 'string' },
+          fieldOfStudy: { type: 'string' },
+          location: { type: 'string' },
+          startDate: { type: 'string' },
+          endDate: { type: 'string' },
+          isCurrent: { type: 'boolean' },
+          grade: { type: 'string' },
+          description: { type: 'string' },
+          honors: { type: 'array', items: { type: 'string' } },
+          coursework: { type: 'array', items: { type: 'string' } },
+        },
+      },
+    },
+    experience: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['company', 'position'],
+        properties: {
+          company: { type: 'string' },
+          position: { type: 'string' },
+          location: { type: 'string' },
+          startDate: { type: 'string' },
+          endDate: { type: 'string' },
+          isCurrent: { type: 'boolean' },
+          description: { type: 'string' },
+          highlights: { type: 'array', items: { type: 'string' } },
+          technologies: { type: 'array', items: { type: 'string' } },
+        },
+      },
+    },
+    projects: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name'],
+        properties: {
+          name: { type: 'string' },
+          tagline: { type: 'string' },
+          role: { type: 'string' },
+          url: { type: 'string' },
+          githubUrl: { type: 'string' },
+          startDate: { type: 'string' },
+          endDate: { type: 'string' },
+          isCurrent: { type: 'boolean' },
+          description: { type: 'string' },
+          highlights: { type: 'array', items: { type: 'string' } },
+          technologies: { type: 'array', items: { type: 'string' } },
+          metrics: { type: 'array', items: { type: 'string' } },
+        },
+      },
+    },
+    skillCategories: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['category', 'skills'],
+        properties: {
+          category: { type: 'string' },
+          skills: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['name'],
+              properties: {
+                name: { type: 'string' },
+                level: { type: 'string', enum: ['Expert', 'Proficient', 'Familiar'] },
+              },
+            },
+          },
+        },
+      },
+    },
+    certifications: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name'],
+        properties: {
+          name: { type: 'string' },
+          issuer: { type: 'string' },
+          issueDate: { type: 'string' },
+          expiryDate: { type: 'string' },
+          url: { type: 'string' },
+          credentialId: { type: 'string' },
+        },
+      },
+    },
+    achievements: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['title'],
+        properties: {
+          title: { type: 'string' },
+          issuer: { type: 'string' },
+          date: { type: 'string' },
+          description: { type: 'string' },
+          metric: { type: 'string' },
+        },
+      },
+    },
+    publications: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['title'],
+        properties: {
+          title: { type: 'string' },
+          publisher: { type: 'string' },
+          date: { type: 'string' },
+          url: { type: 'string' },
+          authors: { type: 'array', items: { type: 'string' } },
+        },
+      },
+    },
+    customSections: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['title', 'entries'],
+        properties: {
+          title: { type: 'string' },
+          entries: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['title'],
+              properties: {
+                title: { type: 'string' },
+                subtitle: { type: 'string' },
+                description: { type: 'string' },
+                date: { type: 'string' },
+                startDate: { type: 'string' },
+                endDate: { type: 'string' },
+                isCurrent: { type: 'boolean' },
+                location: { type: 'string' },
+                highlights: { type: 'array', items: { type: 'string' } },
+                technologies: { type: 'array', items: { type: 'string' } },
+                links: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['label', 'url'],
+                    properties: {
+                      label: { type: 'string' },
+                      url: { type: 'string' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;

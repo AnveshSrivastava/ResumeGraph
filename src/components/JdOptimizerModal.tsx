@@ -58,7 +58,7 @@ Preferred:
 - Experience with Kubernetes, Docker, and AWS infrastructure`,
   },
   {
-    company: 'Anthropic',
+    company: 'Google DeepMind',
     title: 'AI Systems Infrastructure Engineer',
     text: `Required:
 - 3+ years Python and distributed computing systems
@@ -143,6 +143,8 @@ export const JdOptimizerModal: React.FC<JdOptimizerModalProps> = ({
 
   // Reset modal workspace-scoped state ONLY when switching resumes or branches
   React.useEffect(() => {
+    analyzeSeqRef.current += 1;
+    historySeqRef.current += 1;
     setHistoryList([]);
     setActiveAnalysis(null);
     setErrorMsg(null);

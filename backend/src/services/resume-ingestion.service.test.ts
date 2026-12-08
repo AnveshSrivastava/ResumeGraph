@@ -134,7 +134,7 @@ describe('ResumeIngestionService Unit Tests', () => {
       pageCount: 1,
     });
     vi.spyOn(structurer, 'structureResumeText').mockRejectedValueOnce(
-      new AppError('Anthropic API key is not configured.', 503, undefined, 'AI_PROVIDER_UNCONFIGURED')
+      new AppError('Gemini API key is not configured.', 503, undefined, 'AI_PROVIDER_UNCONFIGURED')
     );
 
     await expect(

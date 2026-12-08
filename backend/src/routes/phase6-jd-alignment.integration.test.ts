@@ -12,7 +12,7 @@ import { SessionService } from '../services/auth/session.service';
 import { ResumeService } from '../services/resume.service';
 import { JdAnalysisService } from '../services/jdAnalysis.service';
 import { JdAlignmentService } from '../services/jdAlignment.service';
-import { ClaudeProvider } from '../services/ai/claude.provider';
+import { GeminiProvider } from '../services/ai/gemini.provider';
 import { createApiClient, ApiError } from '../../../src/services/apiClient';
 import { createAuthApi } from '../../../src/services/authApi';
 import { createResumeApi } from '../../../src/services/resumeApi';
@@ -71,7 +71,7 @@ describe('Phase 6 Real PostgreSQL JD Alignment, Provenance, Constraints, Rate Li
   const resumeSvc = new ResumeService(db);
   const jdSvc = new JdAnalysisService(
     db,
-    new JdAlignmentService(new ClaudeProvider('', 'claude-haiku-4-5'))
+    new JdAlignmentService(new GeminiProvider('', 'gemini-3.5-flash-lite'))
   );
 
   const testEnv = parseEnv({
@@ -195,7 +195,7 @@ describe('Phase 6 Real PostgreSQL JD Alignment, Provenance, Constraints, Rate Li
     const commit1Id = g1.headCommit.id;
     const baseUi = fromApiResumeGraph(g1).resumeData;
 
-    // 2. Analyze immutable commit C1 (deterministic fallback since no Anthropic API key)
+    // 2. Analyze immutable commit C1 (deterministic fallback since no Gemini API key)
     const commitAnalysis = await aliceResumeApi.createJdAnalysis(resumeId, {
       targetType: 'commit',
       commitId: commit1Id,
@@ -309,9 +309,39 @@ describe('Phase 6 Real PostgreSQL JD Alignment, Provenance, Constraints, Rate Li
       })
     ).rejects.toBeInstanceOf(ApiError);
 
-    // 7. Listing & deleting own analysis cleanly
+    // 7. Preserve historical Anthropic/Claude analysis provenance alongside new deterministic/Gemini records
+    await db.insert(jdAnalyses).values({
+      resumeId,
+      targetType: 'commit',
+      branchId,
+      commitId: aiOptCommit.commit.id,
+      evaluatedSnapshot: null,
+      evaluatedSnapshotHash: commitAnalysis.evaluatedSnapshotHash,
+      evaluatedAt: new Date('2026-12-07T00:00:00.000Z'),
+      algorithmVersion: 'jd-alignment-v1',
+      providerName: 'claude',
+      modelId: 'claude-haiku-4-5',
+      fallbackReason: null,
+      company: 'Legacy Provenance Co',
+      jobTitle: 'Historical AI Role',
+      rawText: 'Required: TypeScript, PostgreSQL, Distributed Systems',
+      requirements: commitAnalysis.requirements,
+      alignmentScore: 84,
+      scoreBreakdown: commitAnalysis.scoreBreakdown,
+      matchingBreakdown: commitAnalysis.matchingBreakdown,
+      suggestions: [],
+    });
+
+    // 8. Listing & deleting own analysis cleanly (verifying historical provenance remains intact)
     const listed = await aliceResumeApi.listJdAnalyses(resumeId);
-    expect(listed.length).toBeGreaterThanOrEqual(4);
+    expect(listed.length).toBeGreaterThanOrEqual(5);
+    const preservedHistorical = listed.find((item) => item.company === 'Legacy Provenance Co');
+    expect(preservedHistorical).toMatchObject({
+      providerName: 'claude',
+      modelId: 'claude-haiku-4-5',
+      alignmentScore: 84,
+      algorithmVersion: 'jd-alignment-v1',
+    });
     await aliceResumeApi.deleteJdAnalysis(resumeId, commitAnalysis.id);
     const remaining = await db
       .select()

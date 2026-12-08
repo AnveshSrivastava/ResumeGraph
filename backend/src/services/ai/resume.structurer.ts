@@ -1,6 +1,10 @@
 import { IAIProvider } from './ai.provider';
-import { ClaudeProvider } from './claude.provider';
-import { STRUCTURING_SYSTEM_PROMPT, buildStructuringUserPrompt } from './prompts';
+import { GeminiProvider } from './gemini.provider';
+import {
+  RESUME_STRUCTURING_RESPONSE_JSON_SCHEMA,
+  STRUCTURING_SYSTEM_PROMPT,
+  buildStructuringUserPrompt,
+} from './prompts';
 import {
   createResumeDataInputSchema,
   assignResumeDataIds,
@@ -13,7 +17,7 @@ import { AppError } from '../../middlewares/errorHandler';
 export class ResumeStructurer {
   private provider: IAIProvider;
 
-  constructor(provider: IAIProvider = new ClaudeProvider()) {
+  constructor(provider: IAIProvider = new GeminiProvider()) {
     this.provider = provider;
   }
 
@@ -135,7 +139,10 @@ export class ResumeStructurer {
     const systemPrompt = STRUCTURING_SYSTEM_PROMPT;
     const userPrompt = buildStructuringUserPrompt(rawText);
 
-    const response = await this.provider.generateCompletion(systemPrompt, userPrompt);
+    const response = await this.provider.generateCompletion(systemPrompt, userPrompt, {
+      responseMimeType: 'application/json',
+      responseJsonSchema: RESUME_STRUCTURING_RESPONSE_JSON_SCHEMA,
+    });
 
     const cleanedJson = this.cleanJsonResponse(response.rawContent);
     let parsedJson: unknown;

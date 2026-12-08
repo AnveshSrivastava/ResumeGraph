@@ -16,7 +16,8 @@ describe('Environment Validation & Security Configuration', () => {
     expect(cfg.CSRF_HEADER_NAME).toBe('x-csrf-token');
     expect(cfg.SESSION_IDLE_TTL_HOURS).toBe(168);
     expect(cfg.SESSION_ABSOLUTE_TTL_DAYS).toBe(30);
-    expect(cfg.ANTHROPIC_MODEL).toBe('claude-haiku-4-5');
+    expect(cfg.GEMINI_API_KEY).toBe('');
+    expect(cfg.GEMINI_MODEL).toBe('gemini-3.5-flash-lite');
     expect(cfg.AI_REQUEST_TIMEOUT_MS).toBe(20000);
     expect(cfg.AI_RATE_LIMIT_MAX).toBe(15);
     expect(cfg.SERVE_FRONTEND_DIST).toBe(false);

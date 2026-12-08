@@ -127,8 +127,8 @@ const rawEnvSchema = z.object({
     .min(1)
     .default('postgresql://postgres:postgres@localhost:5432/resumegraph'),
   TEST_DATABASE_URL: z.string().optional(),
-  ANTHROPIC_API_KEY: z.string().optional().default(''),
-  ANTHROPIC_MODEL: z.string().trim().min(1).default('claude-haiku-4-5'),
+  GEMINI_API_KEY: z.string().optional().default(''),
+  GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
   AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(20000),
   AI_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(3600000).default(600000),
   AI_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(200).default(15),
@@ -165,8 +165,8 @@ export interface Env {
   TRUST_PROXY_VALUE: TrustProxySetting;
   DATABASE_URL: string;
   TEST_DATABASE_URL?: string;
-  ANTHROPIC_API_KEY: string;
-  ANTHROPIC_MODEL: string;
+  GEMINI_API_KEY: string;
+  GEMINI_MODEL: string;
   AI_REQUEST_TIMEOUT_MS: number;
   AI_RATE_LIMIT_WINDOW_MS: number;
   AI_RATE_LIMIT_MAX: number;
@@ -210,8 +210,8 @@ export function parseEnv(rawProcessEnv: Record<string, string | undefined> = pro
     TRUST_PROXY_VALUE: trustProxyValue,
     DATABASE_URL: data.DATABASE_URL,
     TEST_DATABASE_URL: data.TEST_DATABASE_URL,
-    ANTHROPIC_API_KEY: data.ANTHROPIC_API_KEY,
-    ANTHROPIC_MODEL: data.ANTHROPIC_MODEL,
+    GEMINI_API_KEY: data.GEMINI_API_KEY,
+    GEMINI_MODEL: data.GEMINI_MODEL,
     AI_REQUEST_TIMEOUT_MS: data.AI_REQUEST_TIMEOUT_MS,
     AI_RATE_LIMIT_WINDOW_MS: data.AI_RATE_LIMIT_WINDOW_MS,
     AI_RATE_LIMIT_MAX: data.AI_RATE_LIMIT_MAX,
