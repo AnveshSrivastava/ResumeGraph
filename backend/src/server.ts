@@ -1,12 +1,23 @@
-import { createApp } from './app';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createApp, resolveFrontendDistDir } from './app';
 import { env } from './config/env';
 import { pool, checkDatabaseConnection } from './config/db';
 
 const app = createApp();
 
 const server = app.listen(env.PORT, async () => {
-  console.log(`🚀 ResumeGraph Backend running on http://localhost:${env.PORT}`);
+  console.log(`🚀 ResumeGraph Server running on http://localhost:${env.PORT}`);
   console.log(`📡 Environment: ${env.NODE_ENV}`);
+  if (env.SERVE_FRONTEND_DIST) {
+    const distDir = resolveFrontendDistDir(env);
+    const hasIndex = fs.existsSync(path.join(distDir, 'index.html'));
+    console.log(
+      hasIndex
+        ? `🖥️ Serving built frontend assets from ${distDir}`
+        : `⚠️ Frontend dist missing at ${distDir} — API-only until built`
+    );
+  }
 
   const dbStatus = await checkDatabaseConnection();
   if (dbStatus.connected) {

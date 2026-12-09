@@ -1,3 +1,5 @@
+import type { ApiCustomSection, ApiLinkItem } from './api';
+
 export interface PersonalProfile {
   fullName: string;
   title: string;
@@ -27,6 +29,7 @@ export interface ExperienceItem {
   bullets: string[];
   techStack: string[];
   domain?: string;
+  description?: string;
 }
 
 export interface EducationItem {
@@ -37,6 +40,8 @@ export interface EducationItem {
   location: string;
   startDate: string;
   endDate: string;
+  isCurrent?: boolean;
+  description?: string;
   gpa?: string;
   honors?: string[];
   coursework?: string[];
@@ -51,15 +56,18 @@ export interface ProjectItem {
   githubUrl?: string;
   startDate?: string;
   endDate?: string;
+  isCurrent?: boolean;
+  description?: string;
   bullets: string[];
   techStack: string[];
   metrics?: string[];
 }
 
 export interface SkillItem {
+  id?: string;
   name: string;
-  level?: 'Expert' | 'Proficient' | 'Familiar';
-  verifiedEvidence?: string; // Evidence anchor in projects/experience
+  level?: 'Expert' | 'Proficient' | 'Familiar' | null;
+  verifiedEvidence?: string; // Legacy display-only fixture field; never persisted
 }
 
 export interface SkillCategory {
@@ -82,6 +90,7 @@ export interface AchievementItem {
   id: string;
   title: string;
   description: string;
+  issuer?: string;
   date?: string;
   metric?: string;
 }
@@ -99,8 +108,10 @@ export interface ResumeData {
   id: string;
   versionId: string;
   branchId: string;
+  schemaVersion?: 2;
   profile: PersonalProfile;
   summary: SummarySection;
+  links?: ApiLinkItem[];
   experience: ExperienceItem[];
   education: EducationItem[];
   projects: ProjectItem[];
@@ -108,6 +119,7 @@ export interface ResumeData {
   certifications: CertificationItem[];
   achievements: AchievementItem[];
   publications: PublicationItem[];
+  customSections?: ApiCustomSection[];
   sectionOrder: string[];
   visibleSections: {
     summary: boolean;
@@ -118,6 +130,7 @@ export interface ResumeData {
     certifications: boolean;
     achievements: boolean;
     publications: boolean;
+    [key: string]: boolean;
   };
 }
 
@@ -135,7 +148,7 @@ export interface ResumeBranch {
   isDefault?: boolean;
 }
 
-export type CommitCategory = 'feat' | 'fix' | 'refactor' | 'ai-opt' | 'merge' | 'initial';
+export type CommitCategory = 'feat' | 'fix' | 'refactor' | 'ai-opt' | 'merge' | 'initial' | 'restore';
 
 export interface ResumeVersion {
   id: string; // e.g. "v1", "v2", "v3", "v4-backend"
@@ -203,7 +216,13 @@ export interface SemanticDiffResult {
 }
 
 // Semantic Merge & Conflict Model
-export type ConflictType = 'duplicate' | 'contradictory_field' | 'conflicting_content' | 'summary_divergence';
+export type ConflictType =
+  | 'summary_divergence'
+  | 'contradictory_field'
+  | 'ordered_list_conflict'
+  | 'modify_delete_conflict'
+  | 'ordering_conflict'
+  | 'visibility_conflict';
 
 export interface MergeConflictItem {
   id: string;
@@ -309,7 +328,21 @@ export interface JdMatchReport {
   suggestions: AtsSuggestion[];
 }
 
-// Application Tracker
+export const CANONICAL_APPLICATION_STATUSES = [
+  'saved',
+  'applied',
+  'screening',
+  'online_assessment',
+  'interview',
+  'offer',
+  'accepted',
+  'rejected',
+  'withdrawn',
+] as const;
+
+export type CanonicalApplicationStatus = (typeof CANONICAL_APPLICATION_STATUSES)[number];
+
+// Legacy type preserved untouched for deferred AnalyticsDashboard placeholder until Phase 9
 export type ApplicationStatus =
   | 'Saved'
   | 'Applied'
@@ -319,12 +352,7 @@ export type ApplicationStatus =
   | 'Offer'
   | 'Accepted'
   | 'Rejected'
-  | 'saved'
-  | 'applied'
-  | 'screening'
-  | 'interview'
-  | 'offer'
-  | 'rejected';
+  | CanonicalApplicationStatus;
 
 export interface JobApplication {
   id: string;

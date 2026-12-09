@@ -1,52 +1,73 @@
 import React, { useState } from 'react';
 import { ResumeFlowBottomAnimation } from './ResumeFlowBottomAnimation';
 import {
+  AlertCircle,
+  CheckCircle2,
   Sparkles,
   GitBranch,
   GitCommit,
   GitMerge,
   ArrowRight,
-  CheckCircle2,
   Layers,
   Zap,
-  BookOpen,
   Briefcase,
   ShieldCheck,
   FileText,
   UserCheck,
-  ChevronRight,
   TrendingUp,
-  Cpu,
-  Star,
-  Globe,
-  Sliders,
-  Play
 } from 'lucide-react';
-import { MilestoneId } from '../config/milestone';
 
 interface LandingPageProps {
-  onStartOnboarding: () => void;
-  onGoogleSignIn: () => void;
-  onExploreSample: () => void;
-  onOpenResearch: () => void;
-  milestone?: MilestoneId;
-  onOpenMilestoneInfo?: () => void;
+  isAuthenticated?: boolean;
+  authNotice?: string | null;
+  onDismissNotice?: () => void;
+  onReturnToWorkspace?: () => void;
+  onOpenAuth: (mode: 'login' | 'register') => void;
 }
 
 export const LandingPage: React.FC<LandingPageProps> = ({
-  onStartOnboarding,
-  onGoogleSignIn,
-  onExploreSample,
-  onOpenResearch,
-  milestone = 'showcase-1',
-  onOpenMilestoneInfo
+  isAuthenticated = false,
+  authNotice = null,
+  onDismissNotice,
+  onReturnToWorkspace,
+  onOpenAuth,
 }) => {
   const [activeInteractiveTab, setActiveInteractiveTab] = useState<'branch' | 'diff' | 'ats'>('branch');
-  const [showAuthModal, setShowAuthModal] = useState(false);
-  const [authEmail, setAuthEmail] = useState('');
 
   return (
     <div className="min-h-screen bg-[#F4F1EA] text-[#121212] flex flex-col selection:bg-[#121212] selection:text-[#F4F1EA]">
+      {authNotice && (
+        <div
+          role="alert"
+          className="bg-[#FFF8E6] border-b border-[#946B12] px-4 md:px-8 py-2.5 text-xs text-[#78350F] flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 font-medium">
+            <AlertCircle className="w-4 h-4 shrink-0 text-[#946B12]" />
+            <span>
+              {authNotice} Unsaved local drafts remain cached for this browser and recover automatically after signing back in.
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenAuth('login')}
+              className="px-3 py-1 bg-[#121212] text-[#F4F1EA] font-sans font-bold text-[10px] uppercase tracking-wider cursor-pointer"
+            >
+              Sign In Again
+            </button>
+            {onDismissNotice && (
+              <button
+                type="button"
+                onClick={onDismissNotice}
+                className="underline font-mono text-[10px] cursor-pointer"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Masthead Header */}
       <header className="border-b border-[#121212] bg-[#FAF8F5] px-4 md:px-8 py-3.5 sticky top-0 z-30">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
@@ -57,17 +78,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-sans text-[8px] font-bold uppercase tracking-[0.3em] text-[#121212]/60">
-                  EST. 2026 // EDITION I
+                  EST. 2026 // VERSION-CONTROLLED RESUME ENGINE
                 </span>
-                {onOpenMilestoneInfo && (
-                  <button
-                    onClick={onOpenMilestoneInfo}
-                    className="font-mono text-[9px] uppercase px-1.5 py-0.2 bg-[#264634] text-[#FAF8F5] font-semibold tracking-wider hover:bg-[#1b3225] transition-colors flex items-center gap-1 cursor-pointer"
-                  >
-                    <Layers className="w-2.5 h-2.5 text-[#E5C378]" />
-                    <span>Showcase 1 Demo</span>
-                  </button>
-                )}
+                <span className="font-mono text-[9px] uppercase px-1.5 py-0.2 bg-[#264634] text-[#FAF8F5] font-semibold tracking-wider inline-flex items-center gap-1">
+                  <Layers className="w-2.5 h-2.5 text-[#E5C378]" />
+                  <span>PostgreSQL DAG</span>
+                </span>
               </div>
               <h1 className="font-serif-display text-xl font-bold tracking-tight text-[#121212]">
                 ResumeFlow
@@ -76,56 +92,33 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            {onOpenMilestoneInfo && (
+            {isAuthenticated && onReturnToWorkspace ? (
               <button
-                onClick={onOpenMilestoneInfo}
-                className="hidden md:flex items-center gap-1.5 text-xs font-sans font-bold uppercase tracking-wider text-[#264634] hover:text-[#121212] px-3 py-1.5 border border-[#264634]/40 hover:border-[#121212] bg-[#FAF8F5] transition-all shadow-[1px_1px_0px_0px_#121212] cursor-pointer"
+                onClick={onReturnToWorkspace}
+                className="flex items-center gap-1.5 text-xs font-sans font-bold uppercase tracking-wider text-[#F4F1EA] bg-[#264634] hover:bg-[#1b3225] px-4 py-1.5 border border-[#121212] transition-all shadow-[2px_2px_0px_0px_#121212] cursor-pointer"
               >
-                <Layers className="w-3.5 h-3.5 text-[#264634]" />
-                <span>Milestone Scope</span>
+                <span>Open Workspace</span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
+            ) : (
+              <>
+                <button
+                  onClick={() => onOpenAuth('login')}
+                  className="flex items-center gap-1.5 text-xs font-sans font-bold uppercase tracking-wider text-[#121212] bg-[#FAF8F5] hover:bg-[#EAE6DC] px-3.5 py-1.5 border border-[#121212] transition-all shadow-[2px_2px_0px_0px_#121212] cursor-pointer"
+                >
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>Sign In</span>
+                </button>
+
+                <button
+                  onClick={() => onOpenAuth('register')}
+                  className="flex items-center gap-1.5 text-xs font-sans font-bold uppercase tracking-wider text-[#F4F1EA] bg-[#121212] hover:bg-[#2A2A2A] px-4 py-1.5 border border-[#121212] transition-all shadow-[2px_2px_0px_0px_#121212] cursor-pointer"
+                >
+                  <span>Get Started</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </>
             )}
-
-            <button
-              onClick={onOpenResearch}
-              className="hidden sm:flex items-center gap-1.5 text-xs font-sans font-bold uppercase tracking-wider text-[#121212]/80 hover:text-[#121212] px-3 py-1.5 border border-[#121212]/30 hover:border-[#121212] bg-[#FAF8F5] transition-all shadow-[1px_1px_0px_0px_#121212]"
-            >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>Research Thesis</span>
-            </button>
-
-            <button
-              onClick={() => setShowAuthModal(true)}
-              className="flex items-center gap-1.5 text-xs font-sans font-bold uppercase tracking-wider text-[#121212] bg-[#FAF8F5] hover:bg-[#EAE6DC] px-3.5 py-1.5 border border-[#121212] transition-all shadow-[2px_2px_0px_0px_#121212] cursor-pointer"
-            >
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24">
-                <path
-                  fill="#4285F4"
-                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                />
-              </svg>
-              <span>Sign In</span>
-            </button>
-
-            <button
-              onClick={onStartOnboarding}
-              className="flex items-center gap-1.5 text-xs font-sans font-bold uppercase tracking-wider text-[#F4F1EA] bg-[#121212] hover:bg-[#2A2A2A] px-4 py-1.5 border border-[#121212] transition-all shadow-[2px_2px_0px_0px_#121212] cursor-pointer"
-            >
-              <span>Get Started</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
           </div>
         </div>
       </header>
@@ -150,52 +143,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           {/* Subheading */}
           <p className="font-editorial-body text-base sm:text-lg md:text-xl text-[#121212]/80 max-w-2xl mx-auto italic leading-relaxed">
-            One master career truth. Specialized role branches (AI/ML, Systems, Management).
-            Grounded ATS keyword alignment without hallucinations, and 4-level semantic diffing.
+            PostgreSQL-backed resume DAG branching, three-way semantic merging, evidence-grounded JD alignment,
+            PDF/DOCX import review, immutable application provenance, and empirical analytics.
           </p>
 
           {/* Primary Action Buttons */}
           <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3.5 max-w-md mx-auto">
             <button
-              onClick={onStartOnboarding}
+              onClick={() => onOpenAuth('register')}
               className="w-full sm:w-auto px-6 py-3.5 bg-[#121212] text-[#F4F1EA] hover:bg-[#2A2A2A] font-sans font-bold text-xs uppercase tracking-[0.15em] border border-[#121212] shadow-[4px_4px_0px_0px_#121212] flex items-center justify-center gap-2 cursor-pointer transition-all hover:translate-y-[-1px]"
             >
-              <span>Build My Resume Now</span>
+              <span>Create Free Account</span>
               <ArrowRight className="w-4 h-4" />
             </button>
 
             <button
-              onClick={onGoogleSignIn}
+              onClick={() => onOpenAuth('login')}
               className="w-full sm:w-auto px-5 py-3.5 bg-[#FAF8F5] text-[#121212] hover:bg-[#EAE6DC] font-sans font-bold text-xs uppercase tracking-[0.15em] border border-[#121212] shadow-[4px_4px_0px_0px_#121212] flex items-center justify-center gap-2 cursor-pointer transition-all"
             >
-              <svg className="w-4 h-4" viewBox="0 0 24 24">
-                <path
-                  fill="#4285F4"
-                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                />
-              </svg>
-              <span>Continue with Google</span>
-            </button>
-          </div>
-
-          <div className="pt-1">
-            <button
-              onClick={onExploreSample}
-              className="text-xs font-editorial-body italic text-[#121212]/70 hover:text-[#121212] underline decoration-[#121212]/40 hover:decoration-[#121212]"
-            >
-              Or explore with pre-loaded Staff Systems Engineer sample data &rarr;
+              <UserCheck className="w-4 h-4" />
+              <span>Sign In</span>
             </button>
           </div>
         </div>
@@ -515,124 +482,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
             <button
-              onClick={onStartOnboarding}
+              onClick={() => onOpenAuth('register')}
               className="px-6 py-3.5 bg-[#FAF8F5] text-[#121212] hover:bg-white font-sans font-bold text-xs uppercase tracking-[0.15em] border border-[#FAF8F5] shadow-[4px_4px_0px_0px_#FAF8F5] flex items-center gap-2 cursor-pointer transition-all hover:translate-y-[-1px]"
             >
-              <span>Start Personal Setup</span>
+              <span>Create Account</span>
               <ArrowRight className="w-4 h-4" />
             </button>
             <button
-              onClick={onGoogleSignIn}
+              onClick={() => onOpenAuth('login')}
               className="px-5 py-3.5 bg-transparent text-[#FAF8F5] hover:bg-[#2A2A2A] font-sans font-bold text-xs uppercase tracking-[0.15em] border border-[#FAF8F5]/40 transition-all flex items-center gap-2 cursor-pointer"
             >
-              <span>Sign In with Google</span>
+              <span>Sign In</span>
             </button>
           </div>
         </div>
       </section>
 
       {/* Luminous Animated Flow Banner with "resumeflow" */}
-      <ResumeFlowBottomAnimation
-        onStartOnboarding={onStartOnboarding}
-        onExploreSample={onExploreSample}
-      />
-
-      {/* Sign-In Modal */}
-      {showAuthModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#121212]/75 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-[#FAF8F5] border border-[#121212] w-full max-w-md p-6 shadow-[8px_8px_0px_0px_#121212] space-y-5">
-            <div className="flex items-center justify-between border-b border-[#121212] pb-3">
-              <div className="flex items-center gap-2">
-                <div className="p-1.5 bg-[#121212] text-[#F4F1EA]">
-                  <UserCheck className="w-4 h-4" />
-                </div>
-                <h3 className="font-serif-display font-bold text-lg italic text-[#121212]">
-                  Welcome to ResumeFlow
-                </h3>
-              </div>
-              <button
-                onClick={() => setShowAuthModal(false)}
-                className="text-[#121212] hover:opacity-60 text-xs font-bold font-mono"
-              >
-                [ESC]
-              </button>
-            </div>
-
-            <p className="font-editorial-body text-xs text-[#121212]/80 italic">
-              Choose your preferred login method to save and sync your resume branches.
-            </p>
-
-            <div className="space-y-3">
-              {/* Google Button */}
-              <button
-                onClick={() => {
-                  setShowAuthModal(false);
-                  onGoogleSignIn();
-                }}
-                className="w-full py-3 px-4 bg-[#FAF8F5] hover:bg-[#EAE6DC] border border-[#121212] text-[#121212] font-sans font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-[2px_2px_0px_0px_#121212] cursor-pointer transition-all"
-              >
-                <svg className="w-4 h-4" viewBox="0 0 24 24">
-                  <path
-                    fill="#4285F4"
-                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                  />
-                </svg>
-                <span>Continue with Google</span>
-              </button>
-
-              <div className="flex items-center gap-2 my-2">
-                <div className="flex-1 h-[1px] bg-[#121212]/20" />
-                <span className="text-[10px] font-mono text-[#121212]/50 uppercase">or email</span>
-                <div className="flex-1 h-[1px] bg-[#121212]/20" />
-              </div>
-
-              {/* Email Form */}
-              <div className="space-y-2">
-                <input
-                  type="email"
-                  placeholder="Enter your email (e.g. jane@example.com)"
-                  value={authEmail}
-                  onChange={e => setAuthEmail(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#FAF8F5] border border-[#121212] text-xs font-sans text-[#121212] focus:outline-none shadow-[2px_2px_0px_0px_#121212]"
-                />
-                <button
-                  onClick={() => {
-                    setShowAuthModal(false);
-                    onStartOnboarding();
-                  }}
-                  className="w-full py-2.5 bg-[#121212] hover:bg-[#2A2A2A] text-[#F4F1EA] font-sans font-bold text-xs uppercase tracking-wider border border-[#121212] shadow-[2px_2px_0px_0px_#121212] cursor-pointer"
-                >
-                  Continue to Personal Setup &rarr;
-                </button>
-              </div>
-            </div>
-
-            <div className="pt-2 text-center">
-              <button
-                onClick={() => {
-                  setShowAuthModal(false);
-                  onExploreSample();
-                }}
-                className="text-[11px] font-editorial-body italic text-[#121212]/70 hover:text-[#121212] underline"
-              >
-                Or skip and explore demo workspace directly
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ResumeFlowBottomAnimation onStartOnboarding={() => onOpenAuth('register')} />
     </div>
   );
 };

@@ -19,27 +19,40 @@ import {
   Layers,
   Wand2,
   FileText,
-  Bot
+  Bot,
+  Upload,
+  Loader2,
+  AlertCircle
 } from 'lucide-react';
 import { ResumeData, SkillCategory } from '../types/resume';
+import { setLinksAndProjectProfile } from '../utils/resumeAdapter';
 
 interface OnboardingWizardProps {
-  onComplete: (userResume: ResumeData, targetRoleBranch: string) => void;
+  initialFullName?: string;
+  initialEmail?: string;
+  canCancel?: boolean;
+  onComplete: (userResume: ResumeData, targetRoleBranch: string) => Promise<void> | void;
+  onImportFile?: (file: File) => Promise<void>;
   onCancel: () => void;
-  onUseSample: () => void;
 }
 
 export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
+  initialFullName = '',
+  initialEmail = '',
+  canCancel = false,
   onComplete,
+  onImportFile,
   onCancel,
-  onUseSample
 }) => {
   const [currentStep, setCurrentStep] = useState<number>(1);
+  const [isSaving, setIsSaving] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Form State
-  const [fullName, setFullName] = useState('');
+  const [fullName, setFullName] = useState(initialFullName);
   const [targetTitle, setTargetTitle] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initialEmail);
   const [phone, setPhone] = useState('');
   const [location, setLocation] = useState('');
   const [linkedin, setLinkedin] = useState('');
@@ -64,10 +77,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [bullet2, setBullet2] = useState('');
   const [bullet3, setBullet3] = useState('');
 
-  // Skills
-  const [languagesInput, setLanguagesInput] = useState('TypeScript, JavaScript, Python, SQL');
-  const [frameworksInput, setFrameworksInput] = useState('React, Next.js, Node.js, Express, Tailwind CSS');
-  const [toolsInput, setToolsInput] = useState('Git, Docker, AWS, PostgreSQL, Redis');
+  // Skills (user-entered; left empty unless filled so nothing is fabricated)
+  const [languagesInput, setLanguagesInput] = useState('');
+  const [frameworksInput, setFrameworksInput] = useState('');
+  const [toolsInput, setToolsInput] = useState('');
 
   // Quick preset roles
   const rolePresets = [
@@ -88,109 +101,154 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     );
   };
 
-  const handleFinish = () => {
-    const chosenRole = primaryBranchRole === 'Custom Specialization...' ? customBranchRole || 'Software Engineer' : primaryBranchRole;
-    const finalFullName = fullName.trim() || 'Candidate Name';
-    const finalTitle = targetTitle.trim() || chosenRole;
+  const handleFinish = async () => {
+    setSubmitError(null);
+    const trimmedName = fullName.trim();
+    if (!trimmedName) {
+      setSubmitError('Full Name is required before creating your resume.');
+      setCurrentStep(1);
+      return;
+    }
 
-    // Parse skills into categories
-    const languages = languagesInput.split(',').map(s => s.trim()).filter(Boolean);
-    const frameworks = frameworksInput.split(',').map(s => s.trim()).filter(Boolean);
-    const tools = toolsInput.split(',').map(s => s.trim()).filter(Boolean);
+    setIsSaving(true);
+    const chosenRole =
+      primaryBranchRole === 'Custom Specialization...'
+        ? customBranchRole.trim() || 'General'
+        : primaryBranchRole;
+    const finalFullName = trimmedName;
+    const finalTitle = targetTitle.trim();
+
+    // Parse only user-supplied skills (never fabricate unentered skill categories)
+    const languages = languagesInput.split(',').map((s) => s.trim()).filter(Boolean);
+    const frameworks = frameworksInput.split(',').map((s) => s.trim()).filter(Boolean);
+    const tools = toolsInput.split(',').map((s) => s.trim()).filter(Boolean);
 
     const skillCategories: SkillCategory[] = [
-      {
-        id: 'cat-languages',
-        categoryName: 'Languages & Core',
-        skills: languages.map(l => ({ name: l, level: 'Proficient' }))
-      },
-      {
-        id: 'cat-frameworks',
-        categoryName: 'Frameworks & Libraries',
-        skills: frameworks.map(f => ({ name: f, level: 'Proficient' }))
-      },
-      {
-        id: 'cat-tools',
-        categoryName: 'Infrastructure & Tools',
-        skills: tools.map(t => ({ name: t, level: 'Proficient' }))
-      }
+      ...(languages.length > 0
+        ? [
+            {
+              id: 'cat-languages',
+              categoryName: 'Languages & Core',
+              skills: languages.map((l) => ({ name: l })),
+            },
+          ]
+        : []),
+      ...(frameworks.length > 0
+        ? [
+            {
+              id: 'cat-frameworks',
+              categoryName: 'Frameworks & Libraries',
+              skills: frameworks.map((f) => ({ name: f })),
+            },
+          ]
+        : []),
+      ...(tools.length > 0
+        ? [
+            {
+              id: 'cat-tools',
+              categoryName: 'Infrastructure & Tools',
+              skills: tools.map((t) => ({ name: t })),
+            },
+          ]
+        : []),
     ];
 
-    // Build experience list
-    const experienceList = company.trim()
-      ? [
-          {
-            id: `exp-${Date.now()}`,
-            company: company.trim(),
-            role: role.trim() || finalTitle,
-            location: jobLocation.trim() || location.trim() || 'Remote',
-            startDate: startDate.trim() || '2023',
-            endDate: isCurrentJob ? 'Present' : (endDate.trim() || '2025'),
-            current: isCurrentJob,
-            bullets: [bullet1, bullet2, bullet3].filter(b => b.trim().length > 0),
-            techStack: frameworks.slice(0, 3)
-          }
-        ]
-      : [];
+    // Build experience list ONLY if user provided company or role
+    const experienceList =
+      company.trim() || role.trim()
+        ? [
+            {
+              id: `exp-${Date.now()}`,
+              company: company.trim() || 'Organization',
+              role: role.trim() || finalTitle || 'Role',
+              location: jobLocation.trim(),
+              startDate: startDate.trim(),
+              endDate: isCurrentJob ? 'Present' : endDate.trim(),
+              current: isCurrentJob,
+              bullets: [bullet1, bullet2, bullet3].map((b) => b.trim()).filter(Boolean),
+              techStack: [],
+            },
+          ]
+        : [];
+
+    const initialLinks = [
+      ...(website.trim() ? [{ id: 'link-website', label: 'Website', url: website.trim() }] : []),
+      ...(github.trim() ? [{ id: 'link-github', label: 'GitHub', url: github.trim() }] : []),
+      ...(linkedin.trim() ? [{ id: 'link-linkedin', label: 'LinkedIn', url: linkedin.trim() }] : []),
+    ];
+
+    const baseProfile = {
+      fullName: finalFullName,
+      title: finalTitle,
+      email: email.trim(),
+      phone: phone.trim(),
+      location: location.trim(),
+    };
+    const syncedLinks = setLinksAndProjectProfile(baseProfile, initialLinks);
 
     const newResume: ResumeData = {
       id: `resume-${Date.now()}`,
       versionId: 'v1-initial',
       branchId: 'main',
-      profile: {
-        fullName: finalFullName,
-        title: finalTitle,
-        email: email.trim() || 'candidate@example.com',
-        phone: phone.trim() || '+1 (555) 123-4567',
-        location: location.trim() || 'San Francisco, CA',
-        linkedin: linkedin.trim() || undefined,
-        github: github.trim() || undefined,
-        website: website.trim() || undefined
-      },
+      profile: syncedLinks.profile,
+      links: syncedLinks.links,
       summary: {
-        text: summaryText.trim() || `${finalTitle} focused on building resilient systems and clean architectures.`,
-        toneFocus: 'Impact-driven'
+        text: summaryText.trim(),
       },
       experience: experienceList,
-      education: [
-        {
-          id: `edu-${Date.now()}`,
-          institution: 'University of Technology',
-          degree: 'B.S. in Computer Science',
-          fieldOfStudy: 'Computer Science',
-          location: location.trim() || 'San Francisco, CA',
-          startDate: '2019',
-          endDate: '2023',
-          coursework: ['Data Structures', 'Distributed Systems', 'Algorithms']
-        }
-      ],
-      projects: [
-        {
-          id: `proj-${Date.now()}`,
-          name: 'Core Application Engine',
-          tagline: 'High-performance system architecture',
-          bullets: ['Engineered scalable microservices processing high transaction throughput.', 'Implemented CI/CD automation reducing deployment cycles.'],
-          techStack: languages.slice(0, 3)
-        }
-      ],
+      education: [],
+      projects: [],
       skillCategories,
       certifications: [],
       achievements: [],
       publications: [],
-      sectionOrder: ['summary', 'experience', 'projects', 'skills', 'education', 'certifications', 'achievements', 'publications'],
+      customSections: [],
+      sectionOrder: [
+        'summary',
+        'links',
+        'experience',
+        'projects',
+        'skills',
+        'education',
+        'certifications',
+        'achievements',
+        'publications',
+      ],
       visibleSections: {
         summary: true,
+        links: true,
         experience: true,
         projects: true,
         skills: true,
         education: true,
         certifications: true,
         achievements: true,
-        publications: true
-      }
+        publications: true,
+      },
     };
 
-    onComplete(newResume, chosenRole);
+    try {
+      await onComplete(newResume, chosenRole);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Failed to create resume');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onImportFile) return;
+    setSubmitError(null);
+    setIsSaving(true);
+    try {
+      await onImportFile(file);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Failed to import resume document');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -212,20 +270,50 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         </div>
 
         <div className="flex items-center gap-3">
-          <button
-            onClick={onUseSample}
-            className="text-xs font-editorial-body italic text-[#121212]/70 hover:text-[#121212] underline"
-          >
-            Or load sample engineer profile
-          </button>
-          <button
-            onClick={onCancel}
-            className="text-xs font-sans font-bold uppercase tracking-wider px-3 py-1 border border-[#121212]/40 hover:border-[#121212] bg-[#FAF8F5]"
-          >
-            Cancel
-          </button>
+          {onImportFile && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center gap-1.5 text-xs font-sans font-bold uppercase tracking-wider px-3 py-1 border border-[#121212] bg-[#FAF8F5] hover:bg-[#EAE6DC] shadow-[2px_2px_0px_0px_#121212] cursor-pointer disabled:opacity-60"
+              >
+                <Upload className="w-3.5 h-3.5 text-[#264634]" />
+                <span>Import PDF / DOCX</span>
+              </button>
+            </>
+          )}
+          {canCancel && (
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={onCancel}
+              className="text-xs font-sans font-bold uppercase tracking-wider px-3 py-1 border border-[#121212]/40 hover:border-[#121212] bg-[#FAF8F5] cursor-pointer disabled:opacity-60"
+            >
+              Back to Workspace
+            </button>
+          )}
         </div>
       </div>
+
+      {submitError && (
+        <div className="max-w-3xl mx-auto w-full px-4 md:px-8 pt-4">
+          <div
+            role="alert"
+            className="flex items-start gap-2 p-3 bg-[#FEF2F2] border border-[#991B1B] text-xs text-[#991B1B]"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{submitError}</span>
+          </div>
+        </div>
+      )}
 
       {/* Main Wizard Card */}
       <div className="max-w-3xl mx-auto w-full p-4 md:p-8 flex-1 flex flex-col justify-center">
@@ -674,11 +762,17 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               </button>
             ) : (
               <button
+                type="button"
+                disabled={isSaving}
                 onClick={handleFinish}
-                className="flex items-center gap-1.5 px-6 py-2 bg-[#264634] hover:bg-[#1D3628] text-[#F4F1EA] font-sans font-bold text-xs uppercase tracking-wider border border-[#121212] shadow-[3px_3px_0px_0px_#121212] transition-all cursor-pointer"
+                className="flex items-center gap-1.5 px-6 py-2 bg-[#264634] hover:bg-[#1D3628] disabled:opacity-60 text-[#F4F1EA] font-sans font-bold text-xs uppercase tracking-wider border border-[#121212] shadow-[3px_3px_0px_0px_#121212] transition-all cursor-pointer"
               >
-                <Sparkles className="w-4 h-4" />
-                <span>Initialize My ResumeFlow &rarr;</span>
+                {isSaving ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Sparkles className="w-4 h-4" />
+                )}
+                <span>{isSaving ? 'Creating Resume...' : 'Create Resume in PostgreSQL →'}</span>
               </button>
             )}
           </div>

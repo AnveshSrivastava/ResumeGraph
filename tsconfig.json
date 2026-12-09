@@ -22,5 +22,11 @@
     },
     "allowImportingTsExtensions": true,
     "noEmit": true
-  }
+  },
+  "exclude": [
+    "backend",
+    "dist",
+    "e2e",
+    "node_modules"
+  ]
 }

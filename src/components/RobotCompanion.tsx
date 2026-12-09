@@ -39,9 +39,9 @@ export const RobotCompanion: React.FC<RobotCompanionProps> = ({
   const tips = [
     `Welcome! I am Byte, your ResumeFlow scribe. Everything is centered around YOUR real career story!`,
     `Branching tip: Keep your 'main' branch as your single source of truth, then fork role-specific branches!`,
-    `Did you know? Our ATS matching is grounded—it highlights keyword gaps without making up fake claims.`,
-    `Save version snapshots (commits) after major achievements so you can roll back or diff anytime!`,
-    `You can switch between your custom resume and sample engineering profiles whenever you like.`
+    `Did you know? JD Alignment highlights missing requirements from existing evidence without fabricating unverified claims.`,
+    `Save immutable snapshots (commits) before submitting applications so submission provenance stays permanently inspectable.`,
+    `Keep track of submitted roles in Applications — empirical Analytics summarizes retained records without invented predictions.`
   ];
 
   // Mouse tracking & smooth following without fleeing
